@@ -34,10 +34,12 @@ export class AutoRunStriker {
     this.elapsed = 0;
     this.facingYaw = 0;
     this.shotLabStationary = false;
+    this.isCharging = false;
   }
 
   setupShotLabSpot({ x = 0, distance = 20, gkX = 0 } = {}) {
     this.shotLabStationary = true;
+    this.isCharging = false;
     this.hasShot = false;
     this.x = clamp(Number.isFinite(x) ? x : 0, -8.5, 8.5);
     this.targetX = this.x;
@@ -102,6 +104,7 @@ export class AutoRunStriker {
       }
       case 'SHOOT': {
         this.hasShot = true;
+        this.isCharging = false;
         this.vx = 0;
         this.vz = 0;
         this.skill = 'NONE';
@@ -115,6 +118,10 @@ export class AutoRunStriker {
           aimYaw: this.facingYaw,
           aimOffset: gesture.aimOffset ?? 0,
           shotStyle: gesture.shotStyle ?? 'ANGLE_CURL',
+          speed: gesture.speed,
+          loft: gesture.loft,
+          contactGrade: gesture.contactGrade,
+          impact: gesture.impact ?? null,
           originPos: { x: this.x, y: 0, z: this.z },
         };
       }
@@ -123,10 +130,11 @@ export class AutoRunStriker {
     }
   }
 
-  update(dt, gkX = 0) {
+  update(dt, gkX = 0, isCharging = false) {
     if (dt <= 0) return;
 
     this.elapsed += dt;
+    this.isCharging = Boolean(isCharging) && !this.hasShot;
     if (this.hasShot) {
       this.vx = 0;
       this.vz = 0;
@@ -144,7 +152,10 @@ export class AutoRunStriker {
         speedFactor = 0.8;
       }
 
-      const forwardSpeed = this.baseSpeed * speedFactor;
+      let forwardSpeed = this.baseSpeed * speedFactor;
+      if (this.isCharging) {
+        forwardSpeed *= 0.55;
+      }
       const minZ = this.pitch.goalZ + 2.2;
       this.z = Math.max(minZ, this.z - forwardSpeed * dt);
 
@@ -221,6 +232,7 @@ export class AutoRunStriker {
         this.skillDuration > 0 ? clamp(1 - this.skillTimer / this.skillDuration, 0, 1) : 0,
       skillDir: this.skillDir,
       hasShot: this.hasShot,
+      isCharging: this.isCharging,
       runCycle: this.runCycle,
       lastSkillTime: this.lastSkillTime,
       lastSkillType: this.lastSkillType,

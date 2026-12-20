@@ -15,7 +15,7 @@ const PLAYER_NAME_KEY = 'striker_pov_player_name_v1';
 const SHOT_STYLE_KEY = 'striker_pov_shot_style_v1';
 const SHOT_STYLE_META = {
   ANGLE_CURL: {
-    shortLabel: 'A 방향커브',
+    shortLabel: 'A 방향',
     hint: '↑ 직선 · ↗ 우측 감아차기 · ↖ 좌측 감아차기',
     strip: '○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · ↑/↖/↗ 커브슛',
   },
@@ -29,7 +29,16 @@ const SHOT_STYLE_META = {
     hint: '위로 긋다 끝에서 → 우측감기 · ← 좌측감기',
     strip: '○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · ↑→/← 끝꺾기 슛',
   },
+  IMPACT_STRIKE: {
+    shortLabel: 'D 임팩트',
+    hint: '공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 슛! (가장자리=감기/칩)',
+    strip: '○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · 공 스와이프(타점/세기/팔로스루)',
+  },
 };
+
+const _tmpBallCenter = new THREE.Vector3();
+const _tmpBallSide = new THREE.Vector3();
+const _tmpBallEdge = new THREE.Vector3();
 const DEFAULT_MODIFIERS = {
   gravityScale: 1,
   frictionScale: 1,
@@ -158,7 +167,7 @@ function syncPhysicsActors() {
     );
   }
   const gk = defenderLineAI.getGoalkeeper();
-  physics.syncGoalkeeperBody(gk.x, 1.0, gk.z, 1.45, 2.05);
+  physics.syncGoalkeeperBody(gk.x, 1.0, gk.z, gk.blockWidth ?? 1.45, 1.95);
 }
 
 function enrichBallTransform(bt) {
@@ -274,6 +283,14 @@ const ui = {
   waveBanner: document.getElementById('wave-banner'),
   waveBannerKicker: document.getElementById('wave-banner-kicker'),
   waveBannerTitle: document.getElementById('wave-banner-title'),
+  calloutLayer: document.getElementById('callout-layer'),
+  impactCard: document.getElementById('impact-card'),
+  impactGrade: document.getElementById('impact-grade'),
+  impactCanvas: document.getElementById('impact-analyzer-canvas'),
+  impSpd: document.getElementById('imp-spd'),
+  impSpin: document.getElementById('imp-spin'),
+  impLoft: document.getElementById('imp-loft'),
+  impTiming: document.getElementById('imp-timing'),
   skillToast: document.getElementById('skill-toast'),
   resolutionCard: document.getElementById('resolution-card'),
   resKicker: document.getElementById('res-kicker'),
@@ -321,6 +338,7 @@ let pendingResolution = null;
 let slowMoTimer = 0;
 let resolutionTimeScaleTimer = 0;
 let skillToastTimer = 0;
+let impactCardTimer = 0;
 let recordToastTimer = 0;
 let toastTimer = 0;
 let goalLineRushTimer = 0;
@@ -339,9 +357,9 @@ let lastShotTelemetry = null;
 function loadSavedShotStyle() {
   try {
     const saved = window.localStorage?.getItem(SHOT_STYLE_KEY);
-    return SHOT_STYLES.includes(saved) ? saved : 'ANGLE_CURL';
+    return SHOT_STYLES.includes(saved) ? saved : 'IMPACT_STRIKE';
   } catch {
-    return 'ANGLE_CURL';
+    return 'IMPACT_STRIKE';
   }
 }
 
@@ -440,6 +458,210 @@ function showWaveBanner(waveNum, specialKind, defCount) {
 
 function hideResolutionCard() {
   ui.resolutionCard.classList.add('hidden');
+}
+
+function hideImpactCard() {
+  impactCardTimer = 0;
+  if (ui.impactCard) {
+    ui.impactCard.classList.add('hidden');
+  }
+  if (ui.calloutLayer) {
+    ui.calloutLayer.classList.remove('has-impact');
+  }
+}
+
+const IMPACT_GRADE_COLORS = {
+  PURE: '#fde047',
+  CLEAN: '#22d3ee',
+  MISHIT: '#f59e0b',
+  WHIFF: '#fb7185',
+};
+
+function renderImpactAnalyzer(res) {
+  const imp = res?.impact;
+  if (!imp || !ui.impactCard || !ui.impactCanvas) return;
+
+  const grade = (res.contactGrade || 'CLEAN').toUpperCase();
+  const gradeLower = grade.toLowerCase();
+  const gradeColor = IMPACT_GRADE_COLORS[grade] || '#22d3ee';
+
+  ui.impactGrade.className = `impact-grade ${gradeLower}`;
+  ui.impactGrade.textContent = grade === 'WHIFF' ? 'WHIFF 0%' : `${grade} ${imp.quality}%`;
+  ui.impSpd.textContent = String(imp.speedKmh ?? 0);
+  const spinVal = imp.spinRpm ?? 0;
+  ui.impSpin.textContent = `${spinVal > 0 ? '+' : ''}${spinVal}`;
+  ui.impLoft.textContent = `${imp.loftDeg ?? 0}°`;
+  ui.impTiming.textContent = `${((imp.holdMs ?? 0) / 1000).toFixed(1)}s/${imp.midDwellMs ?? 0}ms`;
+
+  ui.impactCard.className = `impact-card grade-${gradeLower}${appMode === 'SHOT_LAB' ? ' shot-lab-pos' : ''}`;
+  triggerAnimationRestart(ui.impactCard, 'impact-pop');
+  if (ui.calloutLayer) {
+    ui.calloutLayer.classList.add('has-impact');
+  }
+  impactCardTimer = appMode === 'SHOT_LAB' ? 0 : 2.6;
+
+  // Draw TrackMan Mini Ball & Swing Path Canvas
+  const ctx = ui.impactCanvas.getContext('2d');
+  if (!ctx) return;
+
+  const size = ui.impactCanvas.width;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const ballR = 37;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Subtle dark soccer ball sphere
+  const sphereGrad = ctx.createRadialGradient(cx - 10, cy - 12, 4, cx, cy, ballR);
+  sphereGrad.addColorStop(0, '#273549');
+  sphereGrad.addColorStop(0.65, '#111c2e');
+  sphereGrad.addColorStop(1, '#070d19');
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, ballR, 0, Math.PI * 2);
+  ctx.fillStyle = sphereGrad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  // Clip seams inside ball sphere
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, ballR - 1, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Pentagon seams
+  const pentR = ballR * 0.36;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+    const px = cx + Math.cos(a) * pentR;
+    const py = cy + Math.sin(a) * pentR;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.08)';
+  ctx.fill();
+  ctx.stroke();
+
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * pentR, cy + Math.sin(a) * pentR);
+    ctx.lineTo(cx + Math.cos(a) * ballR, cy + Math.sin(a) * ballR);
+    ctx.stroke();
+  }
+
+  // Crosshair axes
+  ctx.setLineDash([2, 3]);
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+  ctx.beginPath();
+  ctx.moveTo(cx - ballR, cy);
+  ctx.lineTo(cx + ballR, cy);
+  ctx.moveTo(cx, cy - ballR);
+  ctx.lineTo(cx, cy + ballR);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Sweet-spot ring
+  ctx.beginPath();
+  ctx.arc(cx, cy, ballR * 0.45, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.38)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Recorded swingPoints path (cyan pre-impact, glowing grade color post-impact)
+  const pts = Array.isArray(imp.swingPoints) ? imp.swingPoints : [];
+  if (pts.length >= 2) {
+    const split = Math.max(0, Math.min(pts.length - 1, imp.impactSampleIdx ?? Math.floor(pts.length / 2)));
+    const mapX = (nx) => Math.max(4, Math.min(size - 4, cx + nx * ballR));
+    const mapY = (ny) => Math.max(4, Math.min(size - 4, cy + ny * ballR));
+
+    if (split >= 1) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 7;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(mapX(pts[0].x), mapY(pts[0].y));
+      for (let i = 1; i <= split; i++) {
+        ctx.lineTo(mapX(pts[i].x), mapY(pts[i].y));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (split < pts.length - 1) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = gradeColor;
+      ctx.shadowColor = gradeColor;
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(mapX(pts[split].x), mapY(pts[split].y));
+      for (let i = split + 1; i < pts.length; i++) {
+        ctx.lineTo(mapX(pts[i].x), mapY(pts[i].y));
+      }
+      ctx.stroke();
+
+      // Tiny arrow head on follow-through end
+      const pPrev = pts[pts.length - 2];
+      const pLast = pts[pts.length - 1];
+      const ax = mapX(pLast.x) - mapX(pPrev.x);
+      const ay = mapY(pLast.y) - mapY(pPrev.y);
+      if (Math.hypot(ax, ay) > 1.5) {
+        const ang = Math.atan2(ay, ax);
+        const ex = mapX(pLast.x);
+        const ey = mapY(pLast.y);
+        ctx.fillStyle = gradeColor;
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - Math.cos(ang - 0.55) * 5.5, ey - Math.sin(ang - 0.55) * 5.5);
+        ctx.lineTo(ex - Math.cos(ang + 0.55) * 5.5, ey - Math.sin(ang + 0.55) * 5.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // Contact dot (u, -v)
+  const dotX = Math.max(7, Math.min(size - 7, cx + (imp.u ?? 0) * ballR));
+  const dotY = Math.max(7, Math.min(size - 7, cy - (imp.v ?? 0) * ballR));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(dotX, dotY, 7.5, 0, Math.PI * 2);
+  ctx.fillStyle = gradeColor;
+  ctx.globalAlpha = 0.28;
+  ctx.fill();
+
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  ctx.arc(dotX, dotY, 4.2, 0, Math.PI * 2);
+  ctx.fillStyle = gradeColor;
+  ctx.shadowColor = gradeColor;
+  ctx.shadowBlur = 12;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(dotX, dotY, 1.8, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
 }
 
 function showResolutionCard({ variant, kicker, title, points = null, sub = '', chips = [] }) {
@@ -651,12 +873,12 @@ function startWave(waveNum) {
 }
 
 function applyShotStyle(style, { announce = false } = {}) {
-  shotStyle = SHOT_STYLES.includes(style) ? style : 'ANGLE_CURL';
+  shotStyle = SHOT_STYLES.includes(style) ? style : 'IMPACT_STRIKE';
   saveShotStyle(shotStyle);
   if (typeof gesture !== 'undefined' && gesture) {
     gesture.setShotStyle(shotStyle);
   }
-  const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.ANGLE_CURL;
+  const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
   for (const btn of ui.shotStyleBtns) {
     btn.classList.toggle('active', btn.dataset.shotStyle === shotStyle);
   }
@@ -735,7 +957,7 @@ function resetShotLabSpot() {
 
   phase = 'DRIBBLE';
   gesture.setEnabled(!labOpen);
-  const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.ANGLE_CURL;
+  const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
   ui.shotLabTelemetry.textContent = `${meta.shortLabel} · SWIPE TO SHOOT`;
 }
 
@@ -743,6 +965,7 @@ function startShotLab() {
   sound.unlock();
   appMode = 'SHOT_LAB';
   setLabOpen(false);
+  hideImpactCard();
 
   ui.overlayTitle.classList.add('hidden');
   ui.overlayGameOver.classList.add('hidden');
@@ -763,6 +986,7 @@ function startPracticeMode(startWaveNum = 1) {
   sound.unlock();
   appMode = 'PRACTICE';
   setLabOpen(false);
+  hideImpactCard();
 
   ui.overlayTitle.classList.add('hidden');
   ui.overlayGameOver.classList.add('hidden');
@@ -788,6 +1012,7 @@ function startNewRun() {
   sound.unlock();
   appMode = 'MATCH';
   setLabOpen(false);
+  hideImpactCard();
 
   const name = getActivePlayerName();
   savePlayerName(name);
@@ -815,6 +1040,7 @@ function returnToTitle() {
   appMode = 'MATCH';
   phase = 'TITLE';
   setLabOpen(false);
+  hideImpactCard();
   loop.timeScale = 1.0;
   slowMoTimer = 0;
   resolutionTimeScaleTimer = 0;
@@ -860,6 +1086,7 @@ function enterGameOver() {
   slowMoTimer = 0;
   gesture.setEnabled(false);
 
+  hideImpactCard();
   hideWaveBanner();
   hideResolutionCard();
   hideSkillToast();
@@ -910,54 +1137,125 @@ function handleGesture(g) {
   } else if (g.type === 'SHOOT') {
     const tel = defenderLineAI.getLaneTelemetry(res.originPos.x, res.originPos.z);
     defendersAheadAtShot = tel.defendersAhead;
-    shotCurve = Math.max(-1, Math.min(1, res.curve ?? 0));
+    shotCurve = Math.max(-1.25, Math.min(1.25, res.curve ?? 0));
     const aimOffset = res.aimOffset ?? 0;
     const fever = appMode !== 'SHOT_LAB' && score.inZone;
-
-    physics.shootFixedPower(res.originPos, shotCurve, fever, res.aimYaw, aimOffset);
-    defenderLineAI.onShotFired(
-      res.originPos.x,
-      res.originPos.z,
-      shotCurve,
-      FIXED_SHOT_SPEED,
-      res.aimYaw,
-      aimOffset
-    );
-
+    const activeStyle = res.shotStyle || shotStyle;
+    const styleShort = (SHOT_STYLE_META[activeStyle] || SHOT_STYLE_META.IMPACT_STRIKE).shortLabel;
     const aimDeg = Math.round(aimOffset * (0.23 * 180 / Math.PI));
     const curveText =
       Math.abs(shotCurve) < 0.05 ? 'STRAIGHT' : shotCurve > 0 ? 'RIGHT CURL' : 'LEFT CURL';
     const aimStr = `aim ${aimDeg > 0 ? '+' : ''}${aimDeg}°`;
     const curveStr = `curve ${shotCurve >= 0 ? '+' : ''}${shotCurve.toFixed(2)}`;
-    const activeStyle = res.shotStyle || shotStyle;
-    const styleShort = (SHOT_STYLE_META[activeStyle] || SHOT_STYLE_META.ANGLE_CURL).shortLabel;
-    lastShotTelemetry = {
-      styleShort,
-      curveText,
-      aimDeg,
-      aimStr,
-      curveStr,
-      distM: Math.round(Math.hypot(res.originPos.x, Math.max(0, res.originPos.z - PITCH.goalZ))),
-    };
 
-    if (appMode === 'SHOT_LAB') {
-      ui.shotLabTelemetry.textContent = `${styleShort} · ${curveText} · ${aimStr} · ${curveStr}`;
-    }
+    if (activeStyle === 'IMPACT_STRIKE' && res.impact) {
+      const imp = res.impact;
+      const grade = res.contactGrade || 'CLEAN';
+      physics.shootWithImpact(res.originPos, {
+        speed: res.speed,
+        loft: res.loft,
+        curve: shotCurve,
+        aimYaw: res.aimYaw,
+        aimOffset,
+        contactGrade: grade,
+        feverBoost: fever,
+        impact: imp,
+      });
+      defenderLineAI.onShotFired(
+        res.originPos.x,
+        res.originPos.z,
+        shotCurve,
+        res.speed,
+        res.aimYaw,
+        aimOffset
+      );
 
-    phase = 'SHOT_FLIGHT';
-    gesture.setEnabled(false);
+      renderImpactAnalyzer(res);
 
-    sound.playKick(fever ? 1.0 : 0.78);
-    sound.haptic(fever ? [28, 18, 22] : 26);
-    rig.addShake(fever ? 0.24 : 0.14);
-    rig.triggerFovPunch(fever ? 9.5 : 5.5);
+      const spinStr = `${imp.spinRpm > 0 ? '+' : ''}${imp.spinRpm}rpm`;
+      lastShotTelemetry = {
+        styleShort,
+        curveText,
+        aimDeg,
+        aimStr,
+        curveStr,
+        distM: Math.round(Math.hypot(res.originPos.x, Math.max(0, res.originPos.z - PITCH.goalZ))),
+      };
 
-    if (Math.abs(shotCurve) >= 0.05) {
-      showSkillToast(shotCurve < 0 ? '← CURVE SHOT!' : 'CURVE SHOT! →', 'amber', 0.75);
-    } else if (Math.abs(aimDeg) >= 3) {
-      showSkillToast(`AIM ${aimDeg > 0 ? '+' : ''}${aimDeg}°!`, 'cyan', 0.65);
-    } else if (appMode === 'SHOT_LAB') {
-      showSkillToast('STRAIGHT SHOT!', 'cyan', 0.65);
+      if (appMode === 'SHOT_LAB') {
+        ui.shotLabTelemetry.textContent = `${styleShort} · ${grade} ${imp.quality}% · ${imp.speedKmh}km/h · ${spinStr}`;
+      }
+
+      phase = 'SHOT_FLIGHT';
+      gesture.setEnabled(false);
+
+      if (grade === 'PURE') {
+        sound.playPureStrike();
+        sound.haptic([34, 14, 28]);
+        rig.addShake(fever ? 0.3 : 0.22);
+        rig.triggerFovPunch(fever ? 10.5 : 7.5);
+        showSkillToast(`PURE STRIKE! ${imp.quality}%`, 'gold', 0.85);
+      } else if (grade === 'MISHIT') {
+        sound.playMishit();
+        sound.haptic([18, 22, 14]);
+        rig.addShake(0.11);
+        rig.triggerFovPunch(3.0);
+        showSkillToast(`MISHIT ${imp.quality}%`, 'amber', 0.72);
+      } else if (grade === 'WHIFF') {
+        sound.playWhiff();
+        sound.haptic(14);
+        rig.addShake(0.06);
+        showSkillToast('WHIFF!', 'amber', 0.65);
+      } else {
+        sound.playKick(fever ? 1.0 : 0.82);
+        sound.haptic(fever ? [28, 18, 22] : 26);
+        rig.addShake(fever ? 0.24 : 0.14);
+        rig.triggerFovPunch(fever ? 9.5 : 5.5);
+        if (Math.abs(shotCurve) >= 0.12) {
+          showSkillToast(shotCurve < 0 ? '← CURVE SHOT!' : 'CURVE SHOT! →', 'amber', 0.75);
+        } else {
+          showSkillToast(`CLEAN ${imp.quality}%`, 'cyan', 0.65);
+        }
+      }
+    } else {
+      physics.shootFixedPower(res.originPos, shotCurve, fever, res.aimYaw, aimOffset);
+      defenderLineAI.onShotFired(
+        res.originPos.x,
+        res.originPos.z,
+        shotCurve,
+        FIXED_SHOT_SPEED,
+        res.aimYaw,
+        aimOffset
+      );
+
+      lastShotTelemetry = {
+        styleShort,
+        curveText,
+        aimDeg,
+        aimStr,
+        curveStr,
+        distM: Math.round(Math.hypot(res.originPos.x, Math.max(0, res.originPos.z - PITCH.goalZ))),
+      };
+
+      if (appMode === 'SHOT_LAB') {
+        ui.shotLabTelemetry.textContent = `${styleShort} · ${curveText} · ${aimStr} · ${curveStr}`;
+      }
+
+      phase = 'SHOT_FLIGHT';
+      gesture.setEnabled(false);
+
+      sound.playKick(fever ? 1.0 : 0.78);
+      sound.haptic(fever ? [28, 18, 22] : 26);
+      rig.addShake(fever ? 0.24 : 0.14);
+      rig.triggerFovPunch(fever ? 9.5 : 5.5);
+
+      if (Math.abs(shotCurve) >= 0.05) {
+        showSkillToast(shotCurve < 0 ? '← CURVE SHOT!' : 'CURVE SHOT! →', 'amber', 0.75);
+      } else if (Math.abs(aimDeg) >= 3) {
+        showSkillToast(`AIM ${aimDeg > 0 ? '+' : ''}${aimDeg}°!`, 'cyan', 0.65);
+      } else if (appMode === 'SHOT_LAB') {
+        showSkillToast('STRAIGHT SHOT!', 'cyan', 0.65);
+      }
     }
   }
 }
@@ -1049,6 +1347,13 @@ function handleMiss(reason, detail = {}) {
     sub = '타이밍을 놓쳤어요';
     shake = 0.42;
     resultTag = 'TACKLED';
+  } else if (reason === 'whiff') {
+    sound.playWhiff();
+    kicker = 'MISSED CONTACT';
+    title = 'WHIFF! / 헛볼!';
+    sub = '공을 빗쳤어요!';
+    shake = 0.14;
+    resultTag = 'WHIFF';
   } else if (reason === 'post_miss') {
     variant = 'post';
     kicker = 'POST CLANG!!';
@@ -1266,7 +1571,8 @@ function handlePhysicsEvents(events) {
         ev.type === 'blocked' ||
         ev.type === 'saved' ||
         ev.type === 'wide' ||
-        ev.type === 'post_miss'
+        ev.type === 'post_miss' ||
+        ev.type === 'whiff'
       ) {
         handleMiss(ev.type, ev);
       }
@@ -1284,7 +1590,8 @@ const loop = new GameLoop({
 
     if (phase === 'DRIBBLE') {
       const gkX = defenderLineAI.getGoalkeeper().x;
-      striker.update(dt, gkX);
+      const charge = gesture.getChargeState(performance.now());
+      striker.update(dt, gkX, charge.isCharging);
       const strikerState = striker.getState();
       const target = striker.getBallDribbleTarget();
       physics.setBallDribbleTarget(target.x, target.z, dt);
@@ -1378,6 +1685,10 @@ const loop = new GameLoop({
         skillToastTimer -= rawDt;
         if (skillToastTimer <= 0) hideSkillToast();
       }
+      if (impactCardTimer > 0) {
+        impactCardTimer -= rawDt;
+        if (impactCardTimer <= 0) hideImpactCard();
+      }
       if (recordToastTimer > 0) {
         recordToastTimer -= rawDt;
         if (recordToastTimer <= 0) ui.recordToast.classList.add('hidden');
@@ -1409,6 +1720,32 @@ const loop = new GameLoop({
 
     const matchZoneActive = appMode !== 'SHOT_LAB' && score.inZone && camMode !== 'TITLE';
     rig.update(simDt, rigState, ballVisual, camMode, matchZoneActive);
+
+    // Project live 3D soccer ball into #gesture-canvas CSS pixels before kick
+    if (phase === 'DRIBBLE' || phase === 'WAVE_INTRO') {
+      camera.updateMatrixWorld();
+      const bPos = ballTx.pos;
+      const centerProj = _tmpBallCenter.set(bPos.x, bPos.y, bPos.z).project(camera);
+      const sideOffset = _tmpBallSide
+        .copy(camera.position)
+        .set(1, 0, 0)
+        .applyQuaternion(camera.quaternion)
+        .multiplyScalar(PITCH.ballRadius);
+      const edgeProj = _tmpBallEdge
+        .set(bPos.x + sideOffset.x, bPos.y + sideOffset.y, bPos.z + sideOffset.z)
+        .project(camera);
+      const w = gestureCanvas.clientWidth || window.innerWidth;
+      const h = gestureCanvas.clientHeight || window.innerHeight;
+      if (centerProj.z >= -1 && centerProj.z <= 1) {
+        const cx = (centerProj.x * 0.5 + 0.5) * w;
+        const cy = (-centerProj.y * 0.5 + 0.5) * h;
+        const ex = (edgeProj.x * 0.5 + 0.5) * w;
+        const ey = (-edgeProj.y * 0.5 + 0.5) * h;
+        const r = Math.max(28, Math.min(115, Math.hypot(ex - cx, ey - cy)));
+        gesture.setBallScreenBounds({ cx, cy, r });
+      }
+    }
+
     ballModel.sync(ballVisual, simDt * loop.timeScale, {
       inZone: matchZoneActive,
       isGoldenWave: appMode !== 'SHOT_LAB' && currentSpecialWave === 'GOLDEN',
@@ -1566,6 +1903,7 @@ for (const btn of ui.shotStyleBtns) {
   btn.addEventListener('click', () => {
     sound.unlock();
     sound.haptic(12);
+    hideImpactCard();
     applyShotStyle(btn.dataset.shotStyle, { announce: true });
   });
 }
@@ -1574,6 +1912,7 @@ for (const btn of ui.labPosBtns) {
   btn.addEventListener('click', () => {
     sound.unlock();
     sound.haptic(12);
+    hideImpactCard();
     labConfig.x = Number(btn.dataset.labPos) || 0;
     syncShotLabChips();
     resetShotLabSpot();
@@ -1584,6 +1923,7 @@ for (const btn of ui.labDistBtns) {
   btn.addEventListener('click', () => {
     sound.unlock();
     sound.haptic(12);
+    hideImpactCard();
     labConfig.distance = Number(btn.dataset.labDist) || 20;
     syncShotLabChips();
     resetShotLabSpot();
@@ -1594,6 +1934,7 @@ for (const btn of ui.labDefBtns) {
   btn.addEventListener('click', () => {
     sound.unlock();
     sound.haptic(12);
+    hideImpactCard();
     labConfig.defenderMode = btn.dataset.labDef || 'SWAY';
     syncShotLabChips();
     resetShotLabSpot();

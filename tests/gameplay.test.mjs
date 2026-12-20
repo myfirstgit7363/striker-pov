@@ -639,3 +639,228 @@ test('DefenderLineAI onShotFired shifts GK targetDiveX with aimOffset and uses b
   assert.equal(ai.gk.reactionTimer, 0.16);
   assert.equal(ai.gk.diveSpeed, 7.8);
 });
+
+test('AutoRunStriker slows forward speed to 0.55x while charging and forwards TrackMan impact fields on SHOOT', () => {
+  const normal = new AutoRunStriker(DEFAULT_PITCH);
+  const charging = new AutoRunStriker(DEFAULT_PITCH);
+
+  normal.update(0.2, 0, false);
+  charging.update(0.2, 0, true);
+
+  assert.equal(normal.getState().isCharging, false);
+  assert.equal(charging.getState().isCharging, true);
+
+  const normalDist = DEFAULT_PITCH.startZ - normal.getState().z;
+  const chargingDist = DEFAULT_PITCH.startZ - charging.getState().z;
+  assert.ok(
+    Math.abs(chargingDist / normalDist - 0.55) < 1e-6,
+    `expected charging speed ratio 0.55, got ${chargingDist / normalDist}`
+  );
+  assert.ok(
+    Math.abs(charging.getState().vz / normal.getState().vz - 0.55) < 1e-6,
+    'vz should also scale by 0.55 while charging'
+  );
+
+  // Also works multiplicatively during skills (MARSEILLE)
+  normal.triggerGesture({ type: 'MARSEILLE_TURN', spinDir: 1 });
+  charging.triggerGesture({ type: 'MARSEILLE_TURN', spinDir: 1 });
+  const nPrevZ = normal.z;
+  const cPrevZ = charging.z;
+  normal.update(0.1, 0, false);
+  charging.update(0.1, 0, true);
+  assert.ok(Math.abs((cPrevZ - charging.z) / (nPrevZ - normal.z) - 0.55) < 1e-6);
+
+  // Releasing charge restores normal speed
+  charging.update(0.05, 0, false);
+  assert.equal(charging.getState().isCharging, false);
+
+  // Charging then shooting clears isCharging and forwards TrackMan fields
+  charging.update(0.05, 0, true);
+  assert.equal(charging.getState().isCharging, true);
+  const impactObj = { sweetSpot: 0.94, strikeHeight: 0.2, toeAngle: -0.05 };
+  const shotRes = charging.triggerGesture({
+    type: 'SHOOT',
+    curve: 0.35,
+    aimOffset: -0.25,
+    shotStyle: 'DRIVEN',
+    speed: 33.4,
+    loft: 0.19,
+    contactGrade: 'PURE',
+    impact: impactObj,
+  });
+  assert.equal(shotRes.accepted, true);
+  assert.equal(charging.getState().isCharging, false);
+  assert.equal(shotRes.speed, 33.4);
+  assert.equal(shotRes.loft, 0.19);
+  assert.equal(shotRes.contactGrade, 'PURE');
+  assert.deepEqual(shotRes.impact, impactObj);
+
+  // Passing isCharging=true after shooting keeps it false
+  charging.update(0.1, 0, true);
+  assert.equal(charging.getState().isCharging, false);
+
+  // Omitted impact defaults to null
+  const plainShot = normal.triggerGesture({ type: 'SHOOT', curve: 0 });
+  assert.equal(plainShot.impact, null);
+  assert.equal(plainShot.speed, undefined);
+  assert.equal(plainShot.loft, undefined);
+  assert.equal(plainShot.contactGrade, undefined);
+});
+
+test('DefenderLineAI closes 1.25x faster and tackles within 1.05..1.42m when strikerState.isCharging is true', () => {
+  const aiNormal = new DefenderLineAI(DEFAULT_PITCH);
+  const aiCharge = new DefenderLineAI(DEFAULT_PITCH);
+  aiNormal.spawnWave(1);
+  aiCharge.spawnWave(1);
+
+  const baseStriker = {
+    x: 0.4,
+    z: 24,
+    vx: 0,
+    vz: -8.2,
+    skill: 'NONE',
+    hasShot: false,
+    isCharging: false,
+    lastSkillTime: -99,
+    lastSkillType: 'NONE',
+    elapsed: 1.0,
+  };
+
+  aiNormal.update(0.05, baseStriker, false);
+  aiCharge.update(0.05, { ...baseStriker, isCharging: true }, false);
+
+  const normalPresser = aiNormal.getDefenders()[0];
+  const chargePresser = aiCharge.getDefenders()[0];
+  assert.ok(
+    Math.abs(chargePresser.vz / normalPresser.vz - 1.25) < 1e-6,
+    `expected PRESSER vz ratio 1.25, got ${chargePresser.vz / normalPresser.vz}`
+  );
+  assert.ok(chargePresser.z > normalPresser.z, 'charging striker should be closed down faster');
+
+  // Verify wider tackle reach: PRESSER at (0.4, 16), striker at (0.4, 17.28) -> 1.28m (in 1.05..1.42m)
+  aiNormal.spawnWave(1);
+  aiCharge.spawnWave(1);
+  const reachStriker = {
+    ...baseStriker,
+    x: 0.4,
+    z: 17.36, // stays > 1.05m even after 0.016s of normal PRESSER movement (~0.068m)
+  };
+  const normalEvents = aiNormal.update(0.016, reachStriker, false);
+  assert.equal(normalEvents.filter((e) => e.type === 'tackled').length, 0);
+
+  const chargeEvents = aiCharge.update(0.016, { ...reachStriker, isCharging: true }, false);
+  assert.equal(chargeEvents.filter((e) => e.type === 'tackled').length, 1);
+
+  // Outside 1.42m does not tackle even while charging
+  aiCharge.spawnWave(1);
+  const safeEvents = aiCharge.update(0.016, { ...reachStriker, z: 17.7, isCharging: true }, false);
+  assert.equal(safeEvents.filter((e) => e.type === 'tackled').length, 0);
+});
+
+test('DefenderLineAI 1v1 GK advances into Starfish angle-closing rush and tackles inside 6.5m', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  ai.spawnWave(1);
+  // Mark all outfield defenders beaten for 1v1 breakaway
+  for (const d of ai.defenders) {
+    d.beaten = true;
+  }
+
+  const striker1v1 = {
+    x: 2.0,
+    z: -18.0,
+    vx: 0,
+    vz: -8.2,
+    skill: 'NONE',
+    hasShot: false,
+    isCharging: false,
+    lastSkillTime: -99,
+    lastSkillType: 'NONE',
+    elapsed: 4.0,
+  };
+
+  for (let i = 0; i < 45; i += 1) {
+    ai.update(1 / 60, striker1v1, false);
+  }
+  const gk = ai.getGoalkeeper();
+  assert.ok(
+    gk.z > DEFAULT_PITCH.goalZ + 2.5,
+    `expected GK to advance off goal line past ${DEFAULT_PITCH.goalZ + 2.5}, got ${gk.z}`
+  );
+  assert.equal(gk.angleClosing, true);
+  assert.equal(gk.rushActive, true);
+  assert.equal(gk.blockWidth, 1.95);
+  assert.ok(gk.x > 0.4, 'GK should track along goal-center -> striker bisector toward +X');
+
+  // Once shot starts flying, GK retains Starfish blockWidth & angleClosing
+  ai.onShotFired(striker1v1.x, striker1v1.z, 0, 0, 0, 0); // speed=0 exercises safeSpeed floor
+  ai.update(0.05, { ...striker1v1, hasShot: true }, true);
+  const gkFlying = ai.getGoalkeeper();
+  assert.equal(gkFlying.angleClosing, true);
+  assert.equal(gkFlying.blockWidth, 1.95);
+  assert.equal(gkFlying.rushActive, false);
+  assert.ok(Number.isFinite(ai.gk.targetDiveX), 'safeSpeed floor prevents NaN/Infinity on 0 speed');
+
+  // Inside 6.5m of goal line (z < -27.5) and dist < 1.15 triggers GK tackle
+  ai.spawnWave(1);
+  for (const d of ai.defenders) {
+    d.beaten = true;
+  }
+  ai.gk.x = 0;
+  ai.gk.z = -29.0;
+  const closeEvents = ai.update(
+    0.016,
+    { ...striker1v1, x: 0.9, z: -28.4 }, // goalDistZ=5.6 < 6.5, dist~1.08 < 1.15
+    false
+  );
+  assert.equal(closeEvents.filter((e) => e.type === 'tackled' && e.defender.role === 'GK').length, 1);
+
+  // spawnWave resets angleClosing and blockWidth
+  ai.spawnWave(1);
+  assert.equal(ai.getGoalkeeper().angleClosing, false);
+  assert.equal(ai.getGoalkeeper().blockWidth, 1.45);
+  assert.equal(ai.labDefenderMode, null);
+});
+
+test('DefenderLineAI spawnShotLab GK_RUSH places 0 defenders and holds GK in angle-closing stance with no tackles', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  const lab = ai.spawnShotLab({ strikerX: 2.0, distance: 14, defenderMode: 'GK_RUSH' });
+
+  assert.equal(lab.defenders.length, 0);
+  assert.equal(lab.goalkeeper.angleClosing, true);
+  assert.equal(lab.goalkeeper.blockWidth, 1.95);
+  assert.equal(lab.goalkeeper.rushActive, false);
+  assert.ok(lab.goalkeeper.z >= -29 && lab.goalkeeper.z <= -18);
+
+  const sz = DEFAULT_PITCH.goalZ + 14; // -20
+  assert.ok(Math.abs(lab.goalkeeper.z - (sz - 4.5)) < 1e-6);
+  assert.ok(lab.goalkeeper.x > 0, 'GK should sit on bisector toward strikerX=2.0');
+
+  const striker = {
+    x: 2.0,
+    z: sz,
+    vx: 0,
+    vz: 0,
+    skill: 'NONE',
+    hasShot: false,
+    isCharging: true,
+    lastSkillTime: -99,
+    lastSkillType: 'NONE',
+    elapsed: 0,
+  };
+
+  for (let i = 0; i < 60; i += 1) {
+    const events = ai.update(1 / 60, striker, false);
+    assert.equal(events.length, 0, 'GK_RUSH Shot Lab must emit zero tackles');
+  }
+  const gkAfter = ai.getGoalkeeper();
+  assert.equal(gkAfter.angleClosing, true);
+  assert.equal(gkAfter.blockWidth, 1.95);
+  assert.equal(gkAfter.rushActive, false);
+  assert.ok(gkAfter.z >= -29 && gkAfter.z <= -17);
+  assert.ok(Math.abs(gkAfter.z - (sz - 4.2)) < 0.05);
+
+  // Even overlapping striker directly produces zero tackles in Shot Lab
+  const overlapEvents = ai.update(0.05, { ...striker, x: gkAfter.x, z: gkAfter.z }, false);
+  assert.equal(overlapEvents.length, 0);
+});
+

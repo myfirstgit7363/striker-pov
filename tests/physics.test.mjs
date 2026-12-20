@@ -329,3 +329,94 @@ test('aimOffset shifts straight shot laterally and is reported in goal meta', ()
   assert.equal(pwLeft.shotAimOffset, 0);
 });
 
+test('shootWithImpact launches at custom speed/loft and bends left/right on curve', () => {
+  const pwLow = new PhysicsWorld();
+  pwLow.resetRun([]);
+  pwLow.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 33.5, loft: 2.2, curve: 0, contactGrade: 'PURE' }
+  );
+  const lowTf = pwLow.getBallTransform();
+  assert.equal(lowTf.inFlight, true);
+  assert.ok(
+    Math.abs(Math.hypot(lowTf.vel.x, lowTf.vel.z) - 33.5) < 0.05,
+    `expected horizontal speed ~33.5, got ${Math.hypot(lowTf.vel.x, lowTf.vel.z)}`
+  );
+  assert.ok(Math.abs(lowTf.vel.y - 2.2) < 1e-6, `expected loft 2.2, got ${lowTf.vel.y}`);
+  assert.ok(pwLow.ballBody.angularVelocity.x < 0, 'driven shot should spin forward (topspin)');
+
+  const pwHigh = new PhysicsWorld();
+  pwHigh.resetRun([]);
+  pwHigh.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 18.0, loft: 9.2, curve: 0, contactGrade: 'CLEAN' }
+  );
+  const highTf = pwHigh.getBallTransform();
+  assert.ok(Math.abs(Math.hypot(highTf.vel.x, highTf.vel.z) - 18.0) < 0.05);
+  assert.ok(Math.abs(highTf.vel.y - 9.2) < 1e-6);
+  assert.ok(pwHigh.ballBody.angularVelocity.x > 0, 'chip shot should carry backspin');
+
+  // Step both and verify chip climbs higher than low driven shot
+  for (let i = 0; i < 20; i++) {
+    pwLow.step(1 / 60);
+    pwHigh.step(1 / 60);
+  }
+  assert.ok(
+    pwHigh.getBallTransform().pos.y > pwLow.getBallTransform().pos.y + 1.5,
+    'high chip should climb well above low driven strike'
+  );
+
+  // Curve bends left (negative) vs right (positive)
+  const shootCurve = (curve) => {
+    const pw = new PhysicsWorld();
+    pw.resetRun([]);
+    pw.shootWithImpact({ x: 0, y: 0, z: -14 }, { speed: 29, loft: 5.2, curve, contactGrade: 'PURE' });
+    for (let i = 0; i < 36; i++) pw.step(1 / 60);
+    return pw.getBallTransform().pos.x;
+  };
+  const straightX = shootCurve(0);
+  const leftX = shootCurve(-0.9);
+  const rightX = shootCurve(0.9);
+  assert.ok(leftX < straightX - 1.0, `left curve should bend left: ${leftX} vs ${straightX}`);
+  assert.ok(rightX > straightX + 1.0, `right curve should bend right: ${rightX} vs ${straightX}`);
+});
+
+test('shootWithImpact includes contactGrade, speed, and loft in goal.meta and resets cleanly', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  pw.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 30.2, loft: 4.8, curve: 0, contactGrade: 'PURE', aimOffset: 0.1 }
+  );
+
+  const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal'));
+  const goal = events.find((e) => e.type === 'goal');
+  assert.ok(goal, 'impact strike should score');
+  assert.equal(goal.meta.contactGrade, 'PURE');
+  assert.equal(goal.meta.speed, 30.2);
+  assert.equal(goal.meta.loft, 4.8);
+  assert.equal(goal.meta.aimOffset, 0.1);
+
+  pw.resetRun([]);
+  assert.equal(pw.shotContactGrade, null);
+  assert.equal(pw.shotSpeed, FIXED_SHOT_SPEED);
+});
+
+test('shootWithImpact emits whiff event quickly for WHIFF strikes', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  pw.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 5.5, loft: 1.3, curve: 0, contactGrade: 'WHIFF' }
+  );
+
+  const events = stepUntil(pw, 90, 1 / 60, (ev) => ev.some((e) => e.type === 'whiff'));
+  assert.equal(events.some((e) => e.type === 'whiff'), true, 'WHIFF strike should emit whiff event');
+  assert.ok(
+    pw.flightTime > 1.05 && pw.flightTime < 1.25,
+    `expected fast whiff resolution around ~1.05s, got ${pw.flightTime}`
+  );
+  assert.equal(events.some((e) => e.type === 'goal' || e.type === 'wide'), false);
+});
+
+

@@ -71,9 +71,35 @@
         </div>
       </div>
       <div class="shot-lab-tele-row">
-        <div id="shot-lab-telemetry" class="shot-lab-telemetry">A 방향커브 · SWIPE TO SHOOT</div>
+        <div id="shot-lab-telemetry" class="shot-lab-telemetry">D 임팩트 · SWIPE TO SHOOT</div>
       </div>
     </header>
+
+    <!-- TrackMan Mini Impact Analyzer Card -->
+    <aside id="impact-card" class="impact-card hidden" aria-live="polite" aria-label="TrackMan Impact Analyzer">
+      <div class="impact-card-head">
+        <span id="impact-grade" class="impact-grade pure">PURE 95%</span>
+      </div>
+      <canvas id="impact-analyzer-canvas" width="116" height="116"></canvas>
+      <div class="impact-stats-grid">
+        <div class="impact-stat">
+          <span class="imp-label">SPD</span>
+          <span class="imp-val"><strong id="imp-spd">104</strong><small>km/h</small></span>
+        </div>
+        <div class="impact-stat">
+          <span class="imp-label">SPIN</span>
+          <span class="imp-val"><strong id="imp-spin">+480</strong><small>rpm</small></span>
+        </div>
+        <div class="impact-stat">
+          <span class="imp-label">LOFT</span>
+          <span class="imp-val"><strong id="imp-loft">14°</strong></span>
+        </div>
+        <div class="impact-stat">
+          <span class="imp-label">HOLD/DWL</span>
+          <span class="imp-val"><strong id="imp-timing">0.3s/18ms</strong></span>
+        </div>
+      </div>
+    </aside>
 
     <!-- Collapsible Physics Lab Drawer (hidden by default) -->
     <aside id="physics-lab" class="lab-drawer hidden" aria-label="Physics Lab">
@@ -151,12 +177,13 @@
     <section id="shot-lab-panel" class="shot-lab-panel hidden" aria-label="Shot Lab Controls">
       <div class="lab-panel-row lab-style-row">
         <div class="lab-segmented" role="group" aria-label="Swipe Shot Style">
-          <button class="lab-chip lab-style-chip active" type="button" data-shot-style="ANGLE_CURL">A 방향커브</button>
-          <button class="lab-chip lab-style-chip" type="button" data-shot-style="ARC_DRAW">B 궤적그리기</button>
+          <button class="lab-chip lab-style-chip" type="button" data-shot-style="ANGLE_CURL">A 방향</button>
+          <button class="lab-chip lab-style-chip" type="button" data-shot-style="ARC_DRAW">B 궤적</button>
           <button class="lab-chip lab-style-chip" type="button" data-shot-style="HOOK_FLICK">C 끝꺾기</button>
+          <button class="lab-chip lab-style-chip active" type="button" data-shot-style="IMPACT_STRIKE">D 임팩트</button>
         </div>
       </div>
-      <div id="shot-style-hint" class="shot-style-hint">↑ 직선 · ↗ 우측 감아차기 · ↖ 좌측 감아차기</div>
+      <div id="shot-style-hint" class="shot-style-hint">공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 슛! (가장자리=감기/칩)</div>
       <div class="lab-panel-row lab-setup-row">
         <div class="lab-chip-group" role="group" aria-label="Position">
           <button class="lab-chip" type="button" data-lab-pos="-4.8">좌</button>
@@ -171,6 +198,7 @@
         <div class="lab-chip-group" role="group" aria-label="Defender">
           <button class="lab-chip active" type="button" data-lab-def="SWAY">이동</button>
           <button class="lab-chip" type="button" data-lab-def="STATIC">고정</button>
+          <button class="lab-chip" type="button" data-lab-def="GK_RUSH">각좁히기</button>
           <button class="lab-chip" type="button" data-lab-def="NONE">없음</button>
         </div>
         <button id="btn-lab-vec" class="lab-chip lab-vec-chip" type="button">화살표</button>

@@ -3,7 +3,7 @@ const DOUBLE_CUT_WINDOW_MS = 420;
 const LEG_NOISE_PX = 6;
 const ZIGZAG_LEG_MIN_PX = 26;
 
-export const SHOT_STYLES = ['ANGLE_CURL', 'ARC_DRAW', 'HOOK_FLICK'];
+export const SHOT_STYLES = ['ANGLE_CURL', 'ARC_DRAW', 'HOOK_FLICK', 'IMPACT_STRIKE'];
 
 const TRAIL_COLORS = {
   active: '#e0f2fe',
@@ -15,8 +15,105 @@ const TRAIL_COLORS = {
   NONE: '#cbd5e1',
 };
 
+const IMPACT_TRAIL_COLORS = {
+  PURE: '#fde047', // electric gold
+  CLEAN: '#22d3ee', // cyan
+  MISHIT: '#f97316', // amber
+  WHIFF: '#fb7185', // rose
+};
+
+const DEFAULT_BALL_BOUNDS = { cx: 195, cy: 650, r: 64 };
+const BACKSWING_MIN_MS = 140;
+const BACKSWING_FULL_SPAN_MS = 560;
+const BACKSWING_OVERCHARGE_MS = 780;
+const DRAG_START_PX = 16;
+
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
+}
+
+function normalizeBallBounds(ballBounds) {
+  return {
+    cx: Number.isFinite(ballBounds?.cx) ? ballBounds.cx : DEFAULT_BALL_BOUNDS.cx,
+    cy: Number.isFinite(ballBounds?.cy) ? ballBounds.cy : DEFAULT_BALL_BOUNDS.cy,
+    r: Math.max(24, Number.isFinite(ballBounds?.r) ? ballBounds.r : DEFAULT_BALL_BOUNDS.r),
+  };
+}
+
+function findClosestHitOnBounds(points, bounds) {
+  const { cx, cy } = bounds;
+  let dMin = Infinity;
+  let hitX = points[0].x;
+  let hitY = points[0].y;
+  let hitSegIdx = 0;
+  let hitS = 0;
+  let impactIdx = 0;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const sx = b.x - a.x;
+    const sy = b.y - a.y;
+    const lenSq = sx * sx + sy * sy;
+    const s = lenSq > 0 ? clamp(((cx - a.x) * sx + (cy - a.y) * sy) / lenSq, 0, 1) : 0;
+    const px = a.x + sx * s;
+    const py = a.y + sy * s;
+    const d = Math.hypot(px - cx, py - cy);
+
+    if (d < dMin) {
+      dMin = d;
+      hitX = px;
+      hitY = py;
+      hitSegIdx = i;
+      hitS = s;
+      impactIdx = s <= 0.5 ? i : i + 1;
+    }
+  }
+
+  return { dMin, hitX, hitY, hitSegIdx, hitS, impactIdx };
+}
+
+function resampleSwingPoints(pts, bounds, hitU, hitV, sampleCount = 14) {
+  const { cx, cy, r } = bounds;
+  const cumLen = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cumLen.push(cumLen[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  }
+  const totalLen = cumLen[cumLen.length - 1];
+  const swingPoints = [];
+
+  if (totalLen <= 1e-6) {
+    for (let i = 0; i < sampleCount; i++) {
+      swingPoints.push({ x: (pts[0].x - cx) / r, y: (pts[0].y - cy) / r });
+    }
+  } else {
+    let segIdx = 0;
+    for (let k = 0; k < sampleCount; k++) {
+      const targetLen = (totalLen * k) / (sampleCount - 1);
+      while (segIdx < pts.length - 2 && cumLen[segIdx + 1] < targetLen) {
+        segIdx++;
+      }
+      const segStart = cumLen[segIdx];
+      const segSpan = cumLen[segIdx + 1] - segStart;
+      const alpha = segSpan > 0 ? clamp((targetLen - segStart) / segSpan, 0, 1) : 0;
+      const x = pts[segIdx].x + (pts[segIdx + 1].x - pts[segIdx].x) * alpha;
+      const y = pts[segIdx].y + (pts[segIdx + 1].y - pts[segIdx].y) * alpha;
+      swingPoints.push({ x: (x - cx) / r, y: (y - cy) / r });
+    }
+  }
+
+  let impactSampleIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < swingPoints.length; i++) {
+    // Compare against normalized screen-space hit (u, -v) since screen +Y points down
+    const dist = Math.hypot(swingPoints[i].x - hitU, swingPoints[i].y + hitV);
+    if (dist < bestDist) {
+      bestDist = dist;
+      impactSampleIdx = i;
+    }
+  }
+
+  return { swingPoints, impactSampleIdx };
 }
 
 function getTrailColor(gesture) {
@@ -25,6 +122,9 @@ function getTrailColor(gesture) {
   if (gesture.type === 'PHANTOM_DRIBBLE') return TRAIL_COLORS.PHANTOM_DRIBBLE;
   if (gesture.type === 'CUT') return TRAIL_COLORS.CUT;
   if (gesture.type === 'SHOOT') {
+    if (gesture.shotStyle === 'IMPACT_STRIKE' && gesture.contactGrade) {
+      return IMPACT_TRAIL_COLORS[gesture.contactGrade] || TRAIL_COLORS.SHOOT_STRAIGHT;
+    }
     return gesture.curve === 0 ? TRAIL_COLORS.SHOOT_STRAIGHT : TRAIL_COLORS.SHOOT_CURL;
   }
   return TRAIL_COLORS.NONE;
@@ -95,11 +195,241 @@ function computeMaxBowX(points, start, dx, dy) {
 }
 
 /**
+ * Pure, DOM-free TrackMan-style ball impact analyzer for IMPACT_STRIKE strokes.
+ * @param {Array<{x: number, y: number, t?: number}>} points
+ * @param {{cx: number, cy: number, r: number} | null} [ballBounds=null]
+ * @param {number} [holdMs=0]
+ * @returns {object}
+ */
+export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
+  const bounds = normalizeBallBounds(ballBounds);
+  const { cx, cy, r } = bounds;
+
+  const source =
+    Array.isArray(points) && points.length > 0
+      ? points
+      : [{ x: cx, y: cy, t: 0 }];
+  const pts = source.map((p, idx) => ({
+    x: Number.isFinite(p?.x) ? p.x : cx,
+    y: Number.isFinite(p?.y) ? p.y : cy,
+    t: Number.isFinite(p?.t) ? p.t : idx * 16,
+  }));
+  if (pts.length === 1) {
+    pts.push({ x: pts[0].x, y: pts[0].y, t: pts[0].t + 16 });
+  }
+
+  // Step A: Exact closest segment hit against (cx, cy)
+  const { hitX, hitY, hitSegIdx, impactIdx } = findClosestHitOnBounds(pts, bounds);
+  const u = (hitX - cx) / r; // - left edge, + right edge
+  const v = (cy - hitY) / r; // - bottom of ball, + top of ball (screen +Y is down)
+  const radial = Math.hypot(u, v);
+
+  // Locate first movement past 14px so initial stationary backswing hold is excluded from dwell
+  let moveStartIdx = 0;
+  for (let i = 1; i < pts.length; i++) {
+    if (Math.hypot(pts[i].x - pts[0].x, pts[i].y - pts[0].y) > 14) {
+      moveStartIdx = i;
+      break;
+    }
+  }
+
+  // Step B: Impact velocity & angle around impactIdx
+  let i0 = Math.max(0, impactIdx - 2);
+  let i1 = Math.min(pts.length - 1, impactIdx + 2);
+  while (
+    Math.hypot(pts[i1].x - pts[i0].x, pts[i1].y - pts[i0].y) < 18 &&
+    (i0 > 0 || i1 < pts.length - 1)
+  ) {
+    if (i0 > 0) i0--;
+    if (
+      Math.hypot(pts[i1].x - pts[i0].x, pts[i1].y - pts[i0].y) < 18 &&
+      i1 < pts.length - 1
+    ) {
+      i1++;
+    }
+  }
+
+  // Skip leading stationary pre-move pause if player started holding directly on the ball
+  let vStart = i0;
+  while (
+    vStart < moveStartIdx &&
+    vStart < i1 - 1 &&
+    pts[vStart + 1].t - pts[vStart].t > 100
+  ) {
+    const segDtS = Math.max(1, pts[vStart + 1].t - pts[vStart].t) / 1000;
+    const segSpeed =
+      Math.hypot(pts[vStart + 1].x - pts[vStart].x, pts[vStart + 1].y - pts[vStart].y) / segDtS;
+    if (segSpeed < 150) {
+      vStart++;
+    } else {
+      break;
+    }
+  }
+
+  const dtImpactS = Math.max(1, pts[i1].t - pts[vStart].t) / 1000;
+  const ivx = (pts[i1].x - pts[vStart].x) / dtImpactS;
+  const ivy = (pts[i1].y - pts[vStart].y) / dtImpactS;
+  const impactSpeedPxS = Math.hypot(ivx, ivy);
+  const swingAngleRad = Math.atan2(ivx, Math.max(25, -ivy));
+
+  // Step C: Mid-stroke dwell & follow-through
+  let midDwellMs = 0;
+  let curDwellMs = 0;
+  for (let i = moveStartIdx; i <= pts.length - 2; i++) {
+    const dtMs = Math.max(0, pts[i + 1].t - pts[i].t);
+    const dist = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    const segSpeed = dtMs > 0 ? dist / (dtMs / 1000) : Infinity;
+    if (segSpeed < 150) {
+      curDwellMs += dtMs;
+      if (curDwellMs > midDwellMs) {
+        midDwellMs = curDwellMs;
+      }
+    } else {
+      curDwellMs = 0;
+    }
+  }
+
+  const end = pts[pts.length - 1];
+  let afterPathLen = 0;
+  if (hitSegIdx + 1 < pts.length) {
+    afterPathLen += Math.hypot(pts[hitSegIdx + 1].x - hitX, pts[hitSegIdx + 1].y - hitY);
+    for (let i = hitSegIdx + 1; i < pts.length - 1; i++) {
+      afterPathLen += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    }
+  }
+  const afterTimeMs = Math.max(0, end.t - pts[impactIdx].t);
+  const afterSpeed = afterTimeMs > 0 ? afterPathLen / (afterTimeMs / 1000) : 0;
+  const afterAngleRad = Math.atan2(end.x - hitX, Math.max(15, hitY - end.y));
+
+  const ftLenRatio = clamp(afterPathLen / (1.35 * r), 0, 1);
+  const speedRetention = clamp(afterSpeed / Math.max(220, impactSpeedPxS), 0, 1.15);
+  const dwellPenalty = midDwellMs <= 60 ? 0 : clamp((midDwellMs - 60) / 170, 0, 0.65);
+  const followThrough = clamp(
+    (ftLenRatio * 0.58 + clamp(speedRetention, 0, 1) * 0.42) * (1 - dwellPenalty),
+    0,
+    1
+  );
+
+  // Step D: Resample 14 evenly spaced points for TrackMan Mini Analyzer
+  const { swingPoints, impactSampleIdx } = resampleSwingPoints(pts, bounds, u, v, 14);
+
+  // Step E: Physics outputs
+  const safeHoldMs = Math.max(0, Number.isFinite(holdMs) ? holdMs : 0);
+
+  if (radial > 1.38 || (impactSpeedPxS < 180 && afterPathLen < 18)) {
+    return {
+      type: 'SHOOT',
+      shotStyle: 'IMPACT_STRIKE',
+      contactGrade: 'WHIFF',
+      speed: 5.5,
+      loft: 1.3,
+      curve: 0,
+      aimOffset: clamp(u * 0.45, -0.8, 0.8),
+      impact: {
+        u,
+        v,
+        radial,
+        quality: 0,
+        holdMs: Math.round(safeHoldMs),
+        impactSpeedPxS: Math.round(impactSpeedPxS),
+        midDwellMs: Math.round(midDwellMs),
+        followThrough: 0,
+        loftDeg: 13,
+        spinRpm: 0,
+        speedKmh: 20,
+        swingPoints,
+        impactSampleIdx,
+      },
+    };
+  }
+
+  const cosContact =
+    radial <= 0.96
+      ? Math.sqrt(Math.max(0.24, 1 - 0.62 * radial * radial))
+      : clamp(0.68 - (radial - 0.96) * 1.15, 0.28, 0.68);
+  const holdRatio = clamp((safeHoldMs - BACKSWING_MIN_MS) / BACKSWING_FULL_SPAN_MS, 0, 1);
+  const swingRatio = clamp((impactSpeedPxS - 320) / 1800, 0.12, 1.0);
+  const speed = clamp(
+    (17.8 + swingRatio * 8.6 + holdRatio * 8.4) * cosContact * (0.64 + 0.36 * followThrough),
+    8.5,
+    35.5
+  );
+  const ftTurnRad = clamp(afterAngleRad - swingAngleRad, -1.0, 1.0);
+  // Right edge (u > 0) imparts left curl (< 0); left edge (u < 0) imparts right curl (> 0)
+  const rawCurve = -u * 0.95 + ftTurnRad * 0.65;
+  const curve = Math.abs(rawCurve) < 0.12 ? 0 : clamp(rawCurve, -1.25, 1.25);
+  const overcharged = safeHoldMs > BACKSWING_OVERCHARGE_MS;
+  const loft = clamp(
+    5.2 - v * 4.4 + (overcharged ? 3.2 : 0) - (midDwellMs > 145 ? 1.4 : 0),
+    1.4,
+    10.8
+  );
+  const aimOffset = clamp(
+    swingAngleRad / 0.64 - u * 0.18 + (midDwellMs > 155 ? (u >= 0 ? 0.28 : -0.28) : 0),
+    -1.15,
+    1.15
+  );
+  const quality = Math.round(
+    clamp(cosContact * (0.52 + 0.48 * followThrough) * (overcharged ? 0.72 : 1.0) * 100, 5, 100)
+  );
+
+  let contactGrade = 'CLEAN';
+  if (
+    radial > 0.96 ||
+    midDwellMs > 155 ||
+    impactSpeedPxS < 420 ||
+    safeHoldMs > 860 ||
+    quality < 52
+  ) {
+    contactGrade = 'MISHIT';
+  } else if (
+    radial <= 0.72 &&
+    impactSpeedPxS >= 900 &&
+    followThrough >= 0.6 &&
+    midDwellMs <= 65 &&
+    safeHoldMs <= BACKSWING_OVERCHARGE_MS &&
+    quality >= 82
+  ) {
+    contactGrade = 'PURE';
+  }
+
+  const speedKmh = Math.round(speed * 3.6);
+  const loftDeg = Math.round((Math.atan2(loft, speed) * 180) / Math.PI);
+  const spinRpm = Math.round(curve * 1650);
+
+  return {
+    type: 'SHOOT',
+    shotStyle: 'IMPACT_STRIKE',
+    contactGrade,
+    speed,
+    loft,
+    curve,
+    aimOffset,
+    impact: {
+      u,
+      v,
+      radial,
+      quality,
+      holdMs: Math.round(safeHoldMs),
+      impactSpeedPxS: Math.round(impactSpeedPxS),
+      midDwellMs: Math.round(midDwellMs),
+      followThrough,
+      loftDeg,
+      spinRpm,
+      speedKmh,
+      overcharged,
+      swingPoints,
+      impactSampleIdx,
+    },
+  };
+}
+
+/**
  * Pure, DOM-free gesture classifier for STRIKER POV pointer strokes.
  * @param {Array<{x: number, y: number, t?: number}>} points
  * @param {{direction: -1 | 1, time: number} | null} [lastCut=null]
  * @param {number} [nowMs=0]
- * @param {{shotStyle?: 'ANGLE_CURL' | 'ARC_DRAW' | 'HOOK_FLICK'}} [options={}]
+ * @param {{shotStyle?: 'ANGLE_CURL' | 'ARC_DRAW' | 'HOOK_FLICK' | 'IMPACT_STRIKE', ballBounds?: {cx: number, cy: number, r: number} | null, holdMs?: number}} [options={}]
  * @returns {object | null}
  */
 export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) {
@@ -199,7 +529,16 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
   }
 
   // 3. SHOOT: upward swipe classified per active shotStyle (evaluated before horizontal CUT)
-  if (shotStyle === 'ARC_DRAW') {
+  if (shotStyle === 'IMPACT_STRIKE') {
+    const bounds = normalizeBallBounds(options?.ballBounds);
+    const { dMin } = findClosestHitOnBounds(points, bounds);
+    if (
+      (dy <= -45 && Math.abs(dy) >= Math.abs(dx) * 0.42) ||
+      (dMin <= 1.25 * bounds.r && dy <= -24)
+    ) {
+      return analyzeImpactStroke(points, options?.ballBounds ?? null, options?.holdMs ?? 0);
+    }
+  } else if (shotStyle === 'ARC_DRAW') {
     if (dy <= -55 && Math.abs(dy) >= Math.abs(dx) * 0.45) {
       const normX = clamp(dx / Math.max(100, Math.abs(dy)), -1.15, 1.15);
       const rawAim = normX * 0.92;
@@ -281,6 +620,10 @@ export class GestureRecognizer {
     this.trails = [];
     this._lastCut = null;
     this._activePointerId = null;
+    this._ballBounds = null;
+    this._holdStartMs = null;
+    this._frozenHoldMs = 0;
+    this._dragStartedMoving = false;
     this._width = 0;
     this._height = 0;
     this._dpr = 1;
@@ -349,12 +692,23 @@ export class GestureRecognizer {
     } catch {
       // Ignore capture errors for synthetic pointers
     }
-    this.points = [this._getCanvasPoint(event)];
+    const pt = this._getCanvasPoint(event);
+    this._holdStartMs = pt.t;
+    this._frozenHoldMs = 0;
+    this._dragStartedMoving = false;
+    this.points = [pt];
   }
 
   _handlePointerMove(event) {
     if (!this.enabled || event.pointerId !== this._activePointerId) return;
     const pt = this._getCanvasPoint(event);
+    if (!this._dragStartedMoving && this.points.length >= 1) {
+      const start = this.points[0];
+      if (Math.hypot(pt.x - start.x, pt.y - start.y) > DRAG_START_PX) {
+        this._dragStartedMoving = true;
+        this._frozenHoldMs = Math.max(0, pt.t - (this._holdStartMs ?? pt.t));
+      }
+    }
     const prev = this.points[this.points.length - 1];
     if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 2) {
       this.points.push(pt);
@@ -375,14 +729,25 @@ export class GestureRecognizer {
       this.points.push(pt);
     }
 
+    const nowMs = pt.t;
+    const holdMs = this._dragStartedMoving
+      ? this._frozenHoldMs
+      : Math.max(0, nowMs - (this._holdStartMs ?? nowMs));
+
     const stroke = this.points;
     this.points = [];
     this._activePointerId = null;
+    this._holdStartMs = null;
+    this._frozenHoldMs = 0;
+    this._dragStartedMoving = false;
 
     if (!this.enabled) return;
 
-    const nowMs = this._nowMs();
-    const gesture = classifyStroke(stroke, this._lastCut, nowMs, { shotStyle: this.shotStyle });
+    const gesture = classifyStroke(stroke, this._lastCut, nowMs, {
+      shotStyle: this.shotStyle,
+      ballBounds: this._ballBounds,
+      holdMs,
+    });
     this._pushTrail(stroke, getTrailColor(gesture));
 
     if (gesture) {
@@ -405,6 +770,9 @@ export class GestureRecognizer {
     this._pushTrail(this.points, TRAIL_COLORS.NONE);
     this.points = [];
     this._activePointerId = null;
+    this._holdStartMs = null;
+    this._frozenHoldMs = 0;
+    this._dragStartedMoving = false;
   }
 
   _handleKeyDown(event) {
@@ -439,13 +807,49 @@ export class GestureRecognizer {
         break;
       case 'KeyW':
       case 'ArrowUp':
-        gesture = { type: 'SHOOT', curve: 0, aimOffset: 0, shotStyle: this.shotStyle };
+        gesture =
+          this.shotStyle === 'IMPACT_STRIKE'
+            ? {
+                type: 'SHOOT',
+                curve: 0,
+                aimOffset: 0,
+                shotStyle: this.shotStyle,
+                speed: 27.5,
+                loft: 5.6,
+                contactGrade: 'CLEAN',
+                impact: null,
+              }
+            : { type: 'SHOOT', curve: 0, aimOffset: 0, shotStyle: this.shotStyle };
         break;
       case 'KeyQ':
-        gesture = { type: 'SHOOT', curve: -0.78, aimOffset: 0, shotStyle: this.shotStyle };
+        gesture =
+          this.shotStyle === 'IMPACT_STRIKE'
+            ? {
+                type: 'SHOOT',
+                curve: -0.78,
+                aimOffset: 0,
+                shotStyle: this.shotStyle,
+                speed: 27.5,
+                loft: 5.6,
+                contactGrade: 'CLEAN',
+                impact: null,
+              }
+            : { type: 'SHOOT', curve: -0.78, aimOffset: 0, shotStyle: this.shotStyle };
         break;
       case 'KeyE':
-        gesture = { type: 'SHOOT', curve: 0.78, aimOffset: 0, shotStyle: this.shotStyle };
+        gesture =
+          this.shotStyle === 'IMPACT_STRIKE'
+            ? {
+                type: 'SHOOT',
+                curve: 0.78,
+                aimOffset: 0,
+                shotStyle: this.shotStyle,
+                speed: 27.5,
+                loft: 5.6,
+                contactGrade: 'CLEAN',
+                impact: null,
+              }
+            : { type: 'SHOOT', curve: 0.78, aimOffset: 0, shotStyle: this.shotStyle };
         break;
       default:
         return;
@@ -468,7 +872,41 @@ export class GestureRecognizer {
       this.points = [];
       this._activePointerId = null;
       this._lastCut = null;
+      this._holdStartMs = null;
+      this._frozenHoldMs = 0;
+      this._dragStartedMoving = false;
     }
+  }
+
+  setBallScreenBounds(bounds) {
+    if (!bounds) {
+      this._ballBounds = null;
+      return;
+    }
+    if (
+      Number.isFinite(bounds.cx) &&
+      Number.isFinite(bounds.cy) &&
+      Number.isFinite(bounds.r) &&
+      bounds.r > 0
+    ) {
+      this._ballBounds = { cx: bounds.cx, cy: bounds.cy, r: bounds.r };
+    }
+  }
+
+  getChargeState(nowMs = this._nowMs()) {
+    const isDown = this._activePointerId !== null && this._holdStartMs !== null;
+    const holdMs = isDown
+      ? Math.max(0, this._dragStartedMoving ? this._frozenHoldMs : nowMs - this._holdStartMs)
+      : 0;
+    const isCharging =
+      isDown &&
+      this.enabled &&
+      this.shotStyle === 'IMPACT_STRIKE' &&
+      !this._dragStartedMoving &&
+      holdMs >= BACKSWING_MIN_MS;
+    const chargeRatio = clamp((holdMs - BACKSWING_MIN_MS) / BACKSWING_FULL_SPAN_MS, 0, 1);
+    const overcharged = holdMs > BACKSWING_OVERCHARGE_MS;
+    return { isCharging, holdMs, chargeRatio, overcharged };
   }
 
   setShotStyle(style) {
@@ -554,12 +992,88 @@ export class GestureRecognizer {
     ctx.restore();
   }
 
+  _drawImpactReticle(ctx, nowMs) {
+    const { cx, cy, r } = this._ballBounds;
+
+    ctx.save();
+    // Thin dashed outer ring
+    ctx.beginPath();
+    ctx.setLineDash([6, 6]);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Faint inner sweet-spot ring
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.45, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    // Tiny center crosshair dots
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.48)';
+    const dots = [
+      [cx, cy, 2],
+      [cx - r * 0.2, cy, 1.3],
+      [cx + r * 0.2, cy, 1.3],
+      [cx, cy - r * 0.2, 1.3],
+      [cx, cy + r * 0.2, 1.3],
+    ];
+    for (const [dx, dy, rad] of dots) {
+      ctx.beginPath();
+      ctx.arc(dx, dy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Glowing clockwise Backswing Charge Arc when charging
+    const charge = this.getChargeState(nowMs);
+    if (charge.isCharging) {
+      const arcRadius = r + 8;
+      const startAngle = -Math.PI * 0.5;
+      const endAngle = startAngle + Math.max(0.06, charge.chargeRatio) * Math.PI * 2;
+      let arcColor = '#34d399';
+      let blur = 14;
+
+      if (charge.overcharged) {
+        const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.025);
+        arcColor = pulse > 0.5 ? '#ef4444' : '#fb7185';
+        blur = 14 + pulse * 14;
+      } else if (charge.chargeRatio >= 0.55) {
+        arcColor = '#fde047';
+        blur = 18;
+      }
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, arcRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, arcRadius, startAngle, endAngle);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = arcColor;
+      ctx.shadowColor = arcColor;
+      ctx.shadowBlur = blur;
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   renderTrail(dt = 0) {
     const ctx = this._ctx;
     if (!ctx) return;
 
     const stepDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
     ctx.clearRect(0, 0, this._width, this._height);
+
+    if (this.enabled && this.shotStyle === 'IMPACT_STRIKE' && this._ballBounds) {
+      this._drawImpactReticle(ctx, this._nowMs());
+    }
 
     // Advance and draw fading completed trails
     const alive = [];
@@ -610,5 +1124,8 @@ export class GestureRecognizer {
     this.trails = [];
     this._activePointerId = null;
     this._lastCut = null;
+    this._holdStartMs = null;
+    this._frozenHoldMs = 0;
+    this._dragStartedMoving = false;
   }
 }
