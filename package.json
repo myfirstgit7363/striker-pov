@@ -1,0 +1,15 @@
+{
+  "name": "striker-pov",
+  "version": "0.1.0",
+  "description": "Mobile 1st-person gesture-dribble & fixed-power curved-shooting 3D soccer MVP powered by Three.js and cannon-es.",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "test": "node --test tests/gesture.test.mjs tests/physics.test.mjs tests/gameplay.test.mjs",
+    "build": "npx esbuild src/main.js --bundle --format=iife --minify --outfile=dist/bundle.js"
+  },
+  "dependencies": {
+    "cannon-es": "^0.20.0",
+    "three": "^0.187.0"
+  }
+}

@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#060d1c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>STRIKER POV</title>
+  <meta name="description" content="1st-person gesture-dribble & curved-shooting 3D arcade soccer" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23f8fafc' stroke='%230f172a' stroke-width='2.5'/><polygon points='16,8 22,12.5 19.8,19.5 12.2,19.5 10,12.5' fill='%230f172a'/></svg>" />
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <main id="game-root">
+    <!-- Fullscreen Three.js 3D Stadium -->
+    <div id="canvas-container" aria-label="STRIKER POV 3D Pitch"></div>
+
+    <!-- Reactive edge glow overlays -->
+    <div id="zone-vignette" aria-hidden="true"></div>
+    <div id="impact-flash" aria-hidden="true"></div>
+
+    <!-- Transparent Gesture Swipe Canvas -->
+    <canvas id="gesture-canvas" aria-label="Gesture input overlay"></canvas>
+
+    <!-- Compact Broadcast Top HUD (safe-area aware) -->
+    <header id="hud-top" class="hud-top hidden" aria-live="polite">
+      <div class="hud-row hud-row-primary">
+        <div class="hud-score-cluster">
+          <div class="score-pill">
+            <span class="score-label">PTS</span>
+            <span id="score-value" class="score-value">0</span>
+          </div>
+          <div id="beat-target" class="target-pill hidden">Beat #1</div>
+          <div id="combo-pill" class="combo-pill hidden">
+            <span id="combo-value">0</span><span class="combo-x">x</span>
+            <span id="combo-mult" class="combo-mult">1.0</span>
+          </div>
+        </div>
+
+        <div class="hud-right-cluster">
+          <div id="hearts-row" class="hearts-row" aria-label="Lives"></div>
+          <div class="hud-toolbar">
+            <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Sound" title="Sound">🔊</button>
+            <button id="btn-lab" class="icon-btn" type="button" aria-label="Physics Lab" title="Physics Lab (L)">⚡</button>
+            <button id="btn-restart" class="icon-btn" type="button" aria-label="Restart Run" title="Restart">↻</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-row hud-row-telemetry">
+        <span id="wave-badge" class="tele-chip tele-wave">W1</span>
+        <span class="tele-chip tele-def"><span class="tele-key">DEF</span> <strong id="def-ahead">3</strong></span>
+        <span class="tele-chip tele-dist"><strong id="goal-dist">68m</strong></span>
+      </div>
+    </header>
+
+    <!-- Collapsible Physics Lab Drawer (hidden by default) -->
+    <aside id="physics-lab" class="lab-drawer hidden" aria-label="Physics Lab">
+      <div class="lab-header">
+        <span class="lab-title">⚡ PHYSICS LAB</span>
+        <button id="btn-lab-close" class="lab-close" type="button" aria-label="Close Physics Lab">✕</button>
+      </div>
+
+      <div class="lab-control">
+        <div class="lab-label-row">
+          <label for="slider-gravity">Gravity</label>
+          <code id="val-gravity">1.00x</code>
+        </div>
+        <input id="slider-gravity" type="range" min="0.4" max="1.8" step="0.05" value="1" />
+      </div>
+
+      <div class="lab-control">
+        <div class="lab-label-row">
+          <label for="slider-friction">Friction</label>
+          <code id="val-friction">1.00x</code>
+        </div>
+        <input id="slider-friction" type="range" min="0.3" max="2.2" step="0.05" value="1" />
+      </div>
+
+      <div class="lab-control">
+        <div class="lab-label-row">
+          <label for="slider-restitution">Bounciness</label>
+          <code id="val-restitution">1.00x</code>
+        </div>
+        <input id="slider-restitution" type="range" min="0.4" max="1.5" step="0.05" value="1" />
+      </div>
+
+      <div class="lab-control">
+        <div class="lab-label-row">
+          <label for="slider-curve">Curve</label>
+          <code id="val-curve">1.00x</code>
+        </div>
+        <input id="slider-curve" type="range" min="0.3" max="2.2" step="0.05" value="1" />
+      </div>
+
+      <label class="lab-check">
+        <input id="toggle-vectors" type="checkbox" />
+        <span>3D Vector Arrows</span>
+      </label>
+
+      <button id="btn-lab-reset" class="lab-reset-btn" type="button">Reset Defaults</button>
+    </aside>
+
+    <!-- Center Hype Callout Stack -->
+    <div id="callout-layer" class="callout-layer" aria-live="polite">
+      <div id="record-toast" class="record-banner hidden">👑 NEW #1 RECORD!</div>
+
+      <div id="wave-banner" class="wave-banner hidden">
+        <div id="wave-banner-kicker" class="wave-kicker">KICK OFF</div>
+        <div id="wave-banner-title" class="wave-title">WAVE 1</div>
+      </div>
+
+      <div id="skill-toast" class="skill-toast hidden"></div>
+
+      <div id="resolution-card" class="resolution-card hidden">
+        <div id="res-kicker" class="res-kicker">GOAL!</div>
+        <div id="res-title" class="res-title">BOOM!</div>
+        <div id="res-points" class="res-points hidden">+0</div>
+        <div id="res-sub" class="res-sub hidden"></div>
+        <div id="res-chips" class="res-chips"></div>
+      </div>
+    </div>
+
+    <!-- Bottom Subtle Gesture Strip -->
+    <div id="gesture-strip" class="gesture-strip hidden" aria-hidden="true">
+      ○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · ↑/↖/↗ 슛
+    </div>
+
+    <!-- Title Overlay -->
+    <section id="overlay-title" class="overlay-backdrop">
+      <div class="modal-card title-card">
+        <div class="brand-eyebrow">1ST-PERSON ARCADE SOCCER</div>
+        <h1 class="brand-title">STRIKER <span>POV</span></h1>
+
+        <div class="profile-picker">
+          <div class="chip-group" role="group" aria-label="Quick player select">
+            <button class="profile-chip active" type="button" data-name="형">형</button>
+            <button class="profile-chip" type="button" data-name="동생">동생</button>
+          </div>
+          <input
+            id="player-name-input"
+            class="name-input"
+            type="text"
+            maxlength="12"
+            placeholder="닉네임"
+            value="형"
+            autocomplete="off"
+          />
+        </div>
+
+        <button id="btn-start" class="cta-btn" type="button">KICK OFF</button>
+
+        <div class="gesture-legend" aria-label="Controls">
+          <div class="legend-item"><span class="legend-glyph">○</span><span>턴</span></div>
+          <div class="legend-item"><span class="legend-glyph">←→</span><span>꺾기</span></div>
+          <div class="legend-item"><span class="legend-glyph">⇄</span><span>팬텀</span></div>
+          <div class="legend-item"><span class="legend-glyph">↑/↖/↗</span><span>슛</span></div>
+        </div>
+
+        <div class="board-card">
+          <div class="board-head">
+            <span>TOP 10</span>
+            <span class="board-tag">LIVE</span>
+          </div>
+          <ol id="title-leaderboard" class="board-list"></ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Overlay -->
+    <section id="overlay-gameover" class="overlay-backdrop hidden">
+      <div class="modal-card gameover-card">
+        <div id="go-record-badge" class="record-pill hidden">👑 NEW #1 RECORD!</div>
+        <div class="brand-eyebrow">FULL TIME</div>
+        <div class="go-score-wrap">
+          <span id="go-score" class="go-score">0</span>
+          <span id="go-rank-pill" class="rank-pill">#1</span>
+        </div>
+        <div id="go-name" class="go-player-name">형</div>
+
+        <div class="summary-grid">
+          <div class="stat-box"><span class="stat-label">WAVE</span><strong id="go-stat-wave">1</strong></div>
+          <div class="stat-box"><span class="stat-label">GOALS</span><strong id="go-stat-goals">0</strong></div>
+          <div class="stat-box"><span class="stat-label">BEST COMBO</span><strong id="go-stat-combo">0x</strong></div>
+          <div class="stat-box"><span class="stat-label">LONGEST</span><strong id="go-stat-longest">0m</strong></div>
+        </div>
+
+        <div class="board-card board-card-compact">
+          <div class="board-head">
+            <span>SCOREBOARD</span>
+            <span class="board-tag">TOP 10</span>
+          </div>
+          <ol id="gameover-leaderboard" class="board-list"></ol>
+        </div>
+
+        <div class="go-actions">
+          <button id="btn-rematch" class="cta-btn" type="button">다시 도전!</button>
+          <div class="go-sub-actions">
+            <button id="btn-share" class="secondary-btn" type="button">공유하기</button>
+            <button id="btn-home" class="secondary-btn" type="button">HOME</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status"></div>
+  </main>
+
+  <script defer src="./dist/bundle.js"></script>
+</body>
+</html>

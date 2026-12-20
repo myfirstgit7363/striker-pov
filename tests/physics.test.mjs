@@ -1,0 +1,227 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PITCH,
+  FIXED_SHOT_SPEED,
+  GROUP_DEFENDER,
+  GROUP_GK,
+  PhysicsWorld,
+} from '../src/physics/PhysicsWorld.js';
+
+function stepUntil(pw, maxSteps, dt, predicate) {
+  const allEvents = [];
+  for (let i = 0; i < maxSteps; i++) {
+    const events = pw.step(dt);
+    allEvents.push(...events);
+    if (predicate(events, allEvents, i)) {
+      return allEvents;
+    }
+  }
+  return allEvents;
+}
+
+test('shootFixedPower launches at ~27.5 m/s regardless of curve', () => {
+  const pw = new PhysicsWorld();
+
+  for (const curve of [0, -0.78, 0.85]) {
+    pw.resetRun([]);
+    pw.shootFixedPower({ x: 0, y: 0, z: -12 }, curve, false);
+    const { vel, inFlight } = pw.getBallTransform();
+    assert.equal(inFlight, true);
+    const speedXZ = Math.hypot(vel.x, vel.z);
+    assert.ok(
+      Math.abs(speedXZ - FIXED_SHOT_SPEED) < 0.05,
+      `expected horizontal speed ~${FIXED_SHOT_SPEED}, got ${speedXZ}`
+    );
+    assert.ok(vel.z < 0, 'shot must travel toward opponent goal (-Z)');
+  }
+});
+
+test('straight shot stays near launch X lane', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  pw.shootFixedPower({ x: 1.1, y: 0, z: -14 }, 0, false);
+
+  const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal'));
+  const goal = events.find((e) => e.type === 'goal');
+  assert.ok(goal, 'straight shot from x=1.1 should score');
+  assert.ok(
+    Math.abs(goal.meta.impactX - 1.1) < 0.15,
+    `straight shot drifted unexpectedly: impactX=${goal.meta.impactX}`
+  );
+});
+
+test('right and left curve shots bend noticeably along X via Magnus force', () => {
+  const pw = new PhysicsWorld();
+
+  pw.resetRun([]);
+  pw.shootFixedPower({ x: 0, y: 0, z: -14 }, 0, false);
+  for (let i = 0; i < 40; i++) pw.step(1 / 60);
+  const straightX = pw.getBallTransform().pos.x;
+
+  pw.resetRun([]);
+  pw.shootFixedPower({ x: 0, y: 0, z: -14 }, 0.9, false);
+  for (let i = 0; i < 40; i++) pw.step(1 / 60);
+  const rightCurveX = pw.getBallTransform().pos.x;
+
+  pw.resetRun([]);
+  pw.shootFixedPower({ x: 0, y: 0, z: -14 }, -0.9, false);
+  for (let i = 0; i < 40; i++) pw.step(1 / 60);
+  const leftCurveX = pw.getBallTransform().pos.x;
+
+  assert.ok(rightCurveX - straightX > 1.0, `right curl should bend right significantly: ${rightCurveX}`);
+  assert.ok(straightX - leftCurveX > 1.0, `left curl should bend left significantly: ${leftCurveX}`);
+});
+
+test('active defender blocks shot and emits blocked event with defenderId', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([{ id: 'def-7', x: 0, z: -22, radius: 0.62, height: 1.85, active: true }]);
+  assert.equal(pw.defenderBodies.get('def-7').body.collisionFilterGroup, GROUP_DEFENDER);
+
+  pw.shootFixedPower({ x: 0, y: 0, z: -14 }, 0, false);
+  const events = stepUntil(pw, 90, 1 / 60, (ev) => ev.some((e) => e.type === 'blocked'));
+  const blocked = events.find((e) => e.type === 'blocked');
+
+  assert.ok(blocked, 'active defender should block ball');
+  assert.equal(blocked.defenderId, 'def-7');
+  assert.equal(events.some((e) => e.type === 'goal'), false, 'blocked shot must not score');
+});
+
+test('inactive/stunned defender does NOT block shot', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([{ id: 'def-7', x: 0, z: -22, radius: 0.62, height: 1.85, active: true }]);
+  pw.syncDefenderBody('def-7', 0, -22, 0.62, 1.85, false);
+  assert.equal(pw.defenderBodies.get('def-7').body.collisionFilterGroup, 0);
+
+  pw.shootFixedPower({ x: 0, y: 0, z: -14 }, 0, false);
+  const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal'));
+  assert.equal(events.some((e) => e.type === 'blocked'), false, 'stunned defender must not block');
+  assert.equal(events.some((e) => e.type === 'goal'), true, 'ball should pass through stunned defender and score');
+});
+
+test('goalkeeper blocks shot and emits saved event', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  pw.syncGoalkeeperBody(0, 1.0, PITCH.goalZ + 1.0, 1.35, 2.0);
+  assert.equal(pw.gkBody.collisionFilterGroup, GROUP_GK);
+
+  pw.shootFixedPower({ x: 0, y: 0, z: -18 }, 0, false);
+  const events = stepUntil(pw, 90, 1 / 60, (ev) => ev.some((e) => e.type === 'saved'));
+  assert.equal(events.some((e) => e.type === 'saved'), true, 'GK should emit saved event');
+  assert.equal(events.some((e) => e.type === 'goal'), false, 'saved shot must not score');
+});
+
+test('goal detection reports distance and topCorner metadata', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  // Launch from ~12m out into upper-right corner (crosses goal line near apex y~1.8-2.0? adjust height via ball setup)
+  pw.shootFixedPower({ x: 3.1, y: 0, z: -22 }, 0, false);
+  // Nudge vertical velocity slightly upward in test to cleanly hit top corner window
+  pw.ballBody.velocity.y = 7.4;
+
+  const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal'));
+  const goal = events.find((e) => e.type === 'goal');
+  assert.ok(goal, 'shot should score in upper-right corner');
+  assert.equal(goal.meta.distance, 12);
+  assert.equal(goal.meta.postAndIn, false);
+  assert.equal(goal.meta.topCorner, true, `expected topCorner=true for impact (${goal.meta.impactX}, ${goal.meta.impactY})`);
+});
+
+test('goalpost bounce emits post event and sets postAndIn when deflecting in', () => {
+  // Case 1: Graze inside flank of right post (combined radius = 0.48m) -> post event + goal with postAndIn=true
+  const pwIn = new PhysicsWorld();
+  pwIn.resetRun([]);
+  const innerPostX = PITCH.halfGoalWidth - 0.4;
+  pwIn.shootFixedPower({ x: innerPostX, y: 0, z: -28 }, 0, false);
+  const eventsIn = stepUntil(pwIn, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal' || e.type === 'post_miss'));
+  const postEventIn = eventsIn.find((e) => e.type === 'post');
+  const goalIn = eventsIn.find((e) => e.type === 'goal');
+  assert.ok(postEventIn, 'grazing inside post should emit post event');
+  assert.ok(postEventIn.speed > 0, 'post event should report positive impact speed');
+  assert.ok(goalIn, `post-and-in shot should score (events: ${JSON.stringify(eventsIn)})`);
+  assert.equal(goalIn.meta.postAndIn, true, 'goal after hitting post should mark postAndIn=true');
+
+  // Case 2: Square hit on front face of left post -> post event + post_miss
+  const pwOut = new PhysicsWorld();
+  pwOut.resetRun([]);
+  pwOut.shootFixedPower({ x: -PITCH.halfGoalWidth, y: 0, z: -28 }, 0, false);
+  const eventsOut = stepUntil(pwOut, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'post_miss' || e.type === 'goal'));
+  assert.equal(eventsOut.some((e) => e.type === 'post'), true, 'direct post hit should emit post event');
+  assert.equal(eventsOut.some((e) => e.type === 'post_miss'), true, 'rebound off front of post should emit post_miss');
+});
+
+test('feverBoost amplifies Magnus curve and over-crossbar shot emits wide', () => {
+  const normal = new PhysicsWorld();
+  normal.resetRun([]);
+  normal.shootFixedPower({ x: 0, y: 0, z: -14 }, 0.85, false);
+
+  const fever = new PhysicsWorld();
+  fever.resetRun([]);
+  fever.shootFixedPower({ x: 0, y: 0, z: -14 }, 0.85, true);
+
+  for (let i = 0; i < 35; i++) {
+    normal.step(1 / 60);
+    fever.step(1 / 60);
+  }
+  assert.ok(
+    fever.getBallTransform().pos.x > normal.getBallTransform().pos.x + 0.3,
+    'feverBoost should noticeably increase lateral Magnus curve'
+  );
+
+  // High shot sailing over crossbar emits wide with missCm > 0
+  const high = new PhysicsWorld();
+  high.resetRun([]);
+  high.shootFixedPower({ x: 0, y: 0, z: -24 }, 0, false);
+  high.ballBody.velocity.y = 16;
+  const highEvents = stepUntil(high, 90, 1 / 60, (ev) => ev.some((e) => e.type === 'wide' || e.type === 'goal'));
+  const wide = highEvents.find((e) => e.type === 'wide');
+  assert.ok(wide, 'shot over crossbar should emit wide event');
+  assert.ok(wide.missCm > 0, `expected positive missCm, got ${wide.missCm}`);
+});
+
+test('wide shot outside goal mouth emits wide with missCm', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  pw.shootFixedPower({ x: PITCH.halfGoalWidth + 1.4, y: 0, z: -22 }, 0, false);
+
+  const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'wide' || e.type === 'goal'));
+  const wide = events.find((e) => e.type === 'wide');
+  assert.ok(wide, 'shot wide of right post should emit wide event');
+  assert.equal(events.some((e) => e.type === 'goal'), false);
+  assert.ok(wide.missCm > 80 && wide.missCm < 200, `expected missCm around ~140cm, got ${wide.missCm}`);
+});
+
+test('setBallDribbleTarget steers ball smoothly and applies forward rolling spin', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  const startZ = pw.getBallTransform().pos.z;
+
+  for (let i = 0; i < 30; i++) {
+    pw.setBallDribbleTarget(2.0, startZ - 5.0, 1 / 60);
+    pw.step(1 / 60);
+  }
+
+  const tf = pw.getBallTransform();
+  assert.ok(tf.pos.x > 1.5, `ball should steer toward target x=2.0, got ${tf.pos.x}`);
+  assert.ok(tf.pos.z < startZ - 4.0, `ball should advance forward toward -Z, got ${tf.pos.z}`);
+  assert.ok(pw.ballBody.angularVelocity.x < 0, 'forward (-Z) dribble should roll with negative angularVelocity.x');
+});
+
+test('setModifiers scales gravity and Magnus curve force', () => {
+  const pwLow = new PhysicsWorld();
+  pwLow.setModifiers({ gravityScale: 0.5, curveScale: 1.5 });
+  pwLow.resetRun([]);
+  pwLow.shootFixedPower({ x: 0, y: 0, z: -14 }, 0.8, false);
+
+  const pwBase = new PhysicsWorld();
+  pwBase.resetRun([]);
+  pwBase.shootFixedPower({ x: 0, y: 0, z: -14 }, 0.8, false);
+
+  for (let i = 0; i < 35; i++) {
+    pwLow.step(1 / 60);
+    pwBase.step(1 / 60);
+  }
+
+  assert.ok(pwLow.getBallTransform().pos.y > pwBase.getBallTransform().pos.y, 'lower gravity keeps ball higher');
+  assert.ok(pwLow.getBallTransform().pos.x > pwBase.getBallTransform().pos.x, 'higher curveScale bends ball farther');
+});

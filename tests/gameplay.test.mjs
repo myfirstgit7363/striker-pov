@@ -1,0 +1,391 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { AutoRunStriker } from '../src/gameplay/AutoRunStriker.js';
+import { DEFAULT_PITCH, DefenderLineAI } from '../src/gameplay/DefenderLineAI.js';
+import {
+  SCORE_TABLE,
+  LeaderboardStore,
+  ScoreComboManager,
+} from '../src/gameplay/ScoreComboManager.js';
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+test('AutoRunStriker runs toward -Z, executes Cut/Marseille/Phantom, and stops on Shoot', () => {
+  const striker = new AutoRunStriker(DEFAULT_PITCH);
+  const startState = striker.getState();
+  assert.equal(startState.x, 0);
+  assert.equal(startState.z, DEFAULT_PITCH.startZ);
+  assert.equal(startState.skill, 'NONE');
+
+  // Auto-run forward toward -Z
+  striker.update(0.5);
+  const afterRun = striker.getState();
+  assert.ok(afterRun.z < startState.z, 'striker should advance toward -Z');
+  assert.ok(afterRun.vz < 0, 'vz should be negative');
+  assert.ok(afterRun.runCycle > 0, 'runCycle should advance');
+
+  // Cut right
+  const cutRes = striker.triggerGesture({ type: 'CUT', direction: 1 });
+  assert.equal(cutRes.accepted, true);
+  assert.equal(cutRes.skill, 'CUT');
+  assert.equal(striker.getState().skill, 'CUT');
+  const cutDribble = striker.getBallDribbleTarget();
+  striker.update(0.12);
+  assert.ok(striker.getState().x > 0, 'CUT right should ease striker toward +X');
+  assert.ok(cutDribble.z < afterRun.z, 'dribble target should lead striker toward goal');
+
+  // Wait for Cut to finish
+  striker.update(0.25);
+  assert.equal(striker.getState().skill, 'NONE');
+
+  // Marseille turn left
+  const marsRes = striker.triggerGesture({ type: 'MARSEILLE_TURN', spinDir: -1 });
+  assert.equal(marsRes.accepted, true);
+  assert.equal(marsRes.skill, 'MARSEILLE');
+  const beforeMarsZ = striker.getState().z;
+  striker.update(0.1);
+  assert.ok(striker.getState().z < beforeMarsZ);
+  assert.equal(striker.getState().lastSkillType, 'MARSEILLE');
+
+  // Phantom dribble with DefenderLineAI integration
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  ai.spawnWave(1);
+  // Move striker within 8.5m ahead of the Wave 1 BLOCKER at (0.8, -11)
+  striker.x = 0.0;
+  striker.z = -4.0;
+  const phantomRes = striker.triggerGesture({ type: 'PHANTOM_DRIBBLE', firstDir: 1 }, ai);
+  assert.equal(phantomRes.accepted, true);
+  assert.equal(phantomRes.skill, 'PHANTOM');
+  assert.deepEqual(phantomRes.stunnedIds, ['def-3']);
+
+  // Shoot halts auto-run and rejects subsequent gestures
+  const shootRes = striker.triggerGesture({ type: 'SHOOT', curve: -0.65 });
+  assert.equal(shootRes.accepted, true);
+  assert.equal(shootRes.skill, 'SHOOT');
+  assert.equal(shootRes.curve, -0.65);
+  assert.equal(striker.getState().hasShot, true);
+
+  const shotZ = striker.getState().z;
+  striker.update(0.5);
+  assert.equal(striker.getState().z, shotZ, 'striker should stay stopped after shooting');
+  assert.equal(striker.getState().vx, 0);
+  assert.equal(striker.getState().vz, 0);
+
+  const ignored = striker.triggerGesture({ type: 'CUT', direction: -1 });
+  assert.equal(ignored.accepted, false);
+});
+
+test('DefenderLineAI spawns Wave 1 (3 defenders), Wave 3 (GOLDEN), Wave 6 (WALL), and tracks passing live', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+
+  const wave1 = ai.spawnWave(1);
+  assert.equal(wave1.defenders.length, 3);
+  assert.equal(wave1.isSpecialWave, null);
+  assert.equal(wave1.goalkeeper.role, 'GK');
+  assert.equal(wave1.goalkeeper.number, 1);
+
+  const roles1 = wave1.defenders.map((d) => d.role);
+  assert.deepEqual(roles1, ['PRESSER', 'MARKER', 'BLOCKER']);
+
+  // Wave 3 should be GOLDEN with 5 defenders
+  const wave3 = ai.spawnWave(3);
+  assert.equal(wave3.isSpecialWave, 'GOLDEN');
+  assert.equal(wave3.defenders.length, 5);
+
+  // Wave 6 should be WALL with 4-man wall at Z = -13
+  const wave6 = ai.spawnWave(6);
+  assert.equal(wave6.isSpecialWave, 'WALL');
+  assert.equal(wave6.defenders.length, 4);
+  for (const d of wave6.defenders) {
+    assert.equal(d.z, -13);
+  }
+
+  // Passing Wave 1 defenders shrinks defendersAhead: 3 -> 2 -> 1 -> 0
+  ai.spawnWave(1);
+  assert.equal(ai.getLaneTelemetry(0, 34).defendersAhead, 3);
+
+  const baseStriker = {
+    x: 4.0,
+    vx: 0,
+    vz: -8.2,
+    skill: 'CUT',
+    skillProgress: 0.2,
+    skillDir: 1,
+    hasShot: false,
+    runCycle: 0,
+    lastSkillTime: 1.0,
+    lastSkillType: 'CUT',
+    elapsed: 1.1,
+  };
+
+  // Pass PRESSER at Z=+16
+  let events = ai.update(0.016, { ...baseStriker, z: 14.5 }, false);
+  assert.equal(events.filter((e) => e.type === 'dodged').length, 1);
+  assert.equal(ai.getLaneTelemetry(4.0, 14.5).defendersAhead, 2);
+
+  // Pass MARKER at Z=+2
+  events = ai.update(0.016, { ...baseStriker, z: 0.5 }, false);
+  assert.equal(events.filter((e) => e.type === 'dodged').length, 1);
+  assert.equal(ai.getLaneTelemetry(4.0, 0.5).defendersAhead, 1);
+
+  // Pass BLOCKER at Z=-11
+  events = ai.update(0.016, { ...baseStriker, z: -12.5 }, false);
+  assert.equal(events.filter((e) => e.type === 'dodged').length, 1);
+  assert.equal(ai.getLaneTelemetry(4.0, -12.5).defendersAhead, 0);
+});
+
+test('DefenderLineAI Phantom Dribble stuns BLOCKER, slides sideways, and opens lane telemetry', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  ai.spawnWave(1);
+
+  // Blocker is at (0.8, -11), right across center shot lane from (0, -4) -> (0, -34)
+  const beforeLane = ai.getLaneTelemetry(0, -4);
+  assert.equal(beforeLane.openAngles.center, false, 'center lane should be blocked by BLOCKER');
+
+  const stunned = ai.applyPhantomStun(0, -4, 1);
+  assert.deepEqual(stunned, ['def-3']);
+
+  const blockerAfter = ai.getDefenders().find((d) => d.id === 'def-3');
+  assert.equal(blockerAfter.stunTimer, 1.15);
+  assert.ok(blockerAfter.stunVelX < 0, 'firstDir=1 should push blocker toward -X');
+
+  const afterLane = ai.getLaneTelemetry(0, -4);
+  assert.equal(afterLane.openAngles.center, true, 'stunned blocker opens center lane immediately');
+
+  // Verify sideways slide over stun window
+  const initialBlockerX = blockerAfter.x;
+  for (let i = 0; i < 60; i += 1) {
+    ai.update(1 / 60, {
+      x: 0,
+      z: -4,
+      vx: 0,
+      vz: 0,
+      skill: 'PHANTOM',
+      skillProgress: 0.5,
+      skillDir: 1,
+      hasShot: false,
+      runCycle: 0,
+      lastSkillTime: 0,
+      lastSkillType: 'PHANTOM',
+      elapsed: 0.2,
+    }, true);
+  }
+  const blockerSlid = ai.getDefenders().find((d) => d.id === 'def-3');
+  assert.ok(
+    initialBlockerX - blockerSlid.x > 1.8,
+    'stunned blocker should slide substantially sideways'
+  );
+});
+
+test('DefenderLineAI counters tackle during skill windows and dives GK after shot', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  ai.spawnWave(1);
+
+  // PRESSER at (0.4, 16) is countered by CUT
+  const counteredEvents = ai.update(
+    0.016,
+    {
+      x: 0.4,
+      z: 16,
+      vx: 0,
+      vz: -8,
+      skill: 'CUT',
+      skillProgress: 0.3,
+      skillDir: 1,
+      hasShot: false,
+      runCycle: 1,
+      lastSkillTime: 0.1,
+      lastSkillType: 'CUT',
+      elapsed: 0.2,
+    },
+    false
+  );
+  assert.equal(counteredEvents.filter((e) => e.type === 'tackled').length, 0);
+
+  // PRESSER tackles if skill is NONE
+  const tackledEvents = ai.update(
+    0.016,
+    {
+      x: 0.4,
+      z: 16,
+      vx: 0,
+      vz: -8,
+      skill: 'NONE',
+      skillProgress: 0,
+      skillDir: 1,
+      hasShot: false,
+      runCycle: 1,
+      lastSkillTime: -99,
+      lastSkillType: 'NONE',
+      elapsed: 0.3,
+    },
+    false
+  );
+  assert.equal(tackledEvents.filter((e) => e.type === 'tackled').length, 1);
+
+  // GK reacts and dives on shot
+  ai.onShotFired(0, -14, 0.8, 27.5);
+  for (let i = 0; i < 30; i += 1) {
+    ai.update(
+      1 / 60,
+      { x: 0, z: -14, hasShot: true, skill: 'NONE', elapsed: 1, lastSkillTime: -99, lastSkillType: 'NONE' },
+      true
+    );
+  }
+  const gk = ai.getGoalkeeper();
+  assert.ok(gk.x > 0.5, 'GK should dive toward +X for positive curve shot');
+  assert.ok(gk.diveProgress > 0.3, 'GK diveProgress should advance');
+});
+
+test('ScoreComboManager handles combos, IN ZONE, goal breakdown, GOLDEN heal, miss reset, and game over', () => {
+  const store = new LeaderboardStore(createMemoryStorage());
+  const mgr = new ScoreComboManager(store);
+  mgr.startNewGame('NEO');
+
+  // 1st dodge: 1.0x
+  const d1 = mgr.recordDodge({ skill: 'CUT', perfectTiming: true, closeShave: false });
+  assert.equal(d1.points, SCORE_TABLE.CUT + SCORE_TABLE.PERFECT_TIMING); // 270
+  assert.equal(d1.comboCount, 1);
+  assert.equal(d1.comboMultiplier, 1.5);
+  assert.equal(d1.inZone, false);
+  assert.equal(d1.enteredZone, false);
+
+  // 2nd dodge: 1.5x
+  const d2 = mgr.recordDodge({ skill: 'MARSEILLE', perfectTiming: false, closeShave: true });
+  assert.equal(d2.points, Math.round((SCORE_TABLE.MARSEILLE + SCORE_TABLE.CLOSE_SHAVE) * 1.5)); // 555
+  assert.equal(d2.comboCount, 2);
+  assert.equal(d2.comboMultiplier, 2.0);
+  assert.equal(d2.inZone, false);
+
+  // 3rd dodge: triggers IN ZONE!
+  const d3 = mgr.recordDodge({ skill: 'PHANTOM', perfectTiming: true, closeShave: true });
+  assert.equal(d3.points, Math.round((280 + 150 + 150) * 2.0)); // 1160
+  assert.equal(d3.comboCount, 3);
+  assert.equal(d3.comboMultiplier, 2.5);
+  assert.equal(d3.inZone, true);
+  assert.equal(d3.enteredZone, true);
+
+  // Lose 1 heart (so GOLDEN heal can restore it)
+  const miss1 = mgr.recordMiss('TACKLED');
+  assert.equal(miss1.hearts, 2);
+  assert.equal(miss1.gameOver, false);
+  assert.equal(mgr.comboCount, 0);
+  assert.equal(mgr.comboMultiplier, 1.0);
+  assert.equal(mgr.inZone, false);
+
+  // Score a huge goal on a normal wave
+  const goalRes = mgr.recordGoal({
+    distance: 28,
+    defendersAheadAtShot: 2,
+    curve: 0.65,
+    topCorner: true,
+    postAndIn: true,
+    isSpecialWave: null,
+  });
+  const expectedBase =
+    SCORE_TABLE.GOAL_BASE +
+    Math.round((28 - 18) * 30) + // 300 long range
+    2 * SCORE_TABLE.DEFENDER_THREADED + // 360
+    SCORE_TABLE.CURVE_GOAL + // 250
+    SCORE_TABLE.TOP_CORNER + // 300
+    SCORE_TABLE.POST_AND_IN; // 400
+  assert.equal(goalRes.basePoints, expectedBase);
+  assert.equal(goalRes.points, expectedBase);
+  assert.equal(goalRes.healedHeart, false);
+  assert.equal(goalRes.wave, 2);
+
+  // WALL wave doubles goal score
+  const wallGoal = mgr.recordGoal({
+    distance: 15,
+    defendersAheadAtShot: 0,
+    curve: 0,
+    topCorner: false,
+    postAndIn: false,
+    isSpecialWave: 'WALL',
+  });
+  assert.equal(wallGoal.waveMult, 2);
+  assert.equal(wallGoal.points, SCORE_TABLE.GOAL_BASE * 2);
+
+  // GOLDEN wave heals 1 heart when below maxHearts
+  const goldenGoal = mgr.recordGoal({
+    distance: 14,
+    defendersAheadAtShot: 0,
+    curve: 0,
+    topCorner: false,
+    postAndIn: false,
+    isSpecialWave: 'GOLDEN',
+  });
+  assert.equal(goldenGoal.healedHeart, true);
+  assert.equal(goldenGoal.hearts, 3);
+
+  // Lose all 3 hearts -> gameOver
+  assert.equal(mgr.recordMiss('WIDE').gameOver, false);
+  assert.equal(mgr.recordMiss('SAVED').gameOver, false);
+  const finalMiss = mgr.recordMiss('TACKLED');
+  assert.equal(finalMiss.hearts, 0);
+  assert.equal(finalMiss.gameOver, true);
+
+  // Finalize saves to leaderboard as #1
+  const finalized = mgr.finalizeGame();
+  assert.equal(finalized.rank, 1);
+  assert.equal(finalized.isNewBest, true);
+  assert.equal(finalized.summary.name, 'NEO');
+});
+
+test('LeaderboardStore sorts Top 10, detects new #1, and reports targetToBeat', () => {
+  const store = new LeaderboardStore(createMemoryStorage());
+  assert.deepEqual(store.getEntries(), []);
+  assert.equal(store.getTargetToBeat(0), null);
+
+  for (let i = 1; i <= 12; i += 1) {
+    store.addEntry({
+      name: `P${i}`,
+      score: i * 1000,
+      wave: i,
+      maxCombo: i,
+      longestGoal: 15 + i,
+    });
+  }
+
+  const entries = store.getEntries();
+  assert.equal(entries.length, 10, 'should cap at Top 10');
+  assert.equal(entries[0].score, 12000);
+  assert.equal(entries[9].score, 3000);
+
+  // Lower than Top 10
+  const low = store.addEntry({ name: 'LOW', score: 500, wave: 1, maxCombo: 0, longestGoal: 0 });
+  assert.equal(low.rank, null);
+  assert.equal(low.isNewBest, false);
+
+  // Target to beat below #10 points to #10
+  assert.equal(store.getTargetToBeat(2500).targetScore, 3000);
+  assert.equal(store.getTargetToBeat(2500).isLeading, false);
+
+  // Target to beat above #1 shows leading
+  const leading = store.getTargetToBeat(13500);
+  assert.equal(leading.isLeading, true);
+  assert.equal(leading.diff, 1500);
+
+  // New #1 record
+  const best = store.addEntry({ name: 'CHAMP', score: 15000, wave: 8, maxCombo: 9, longestGoal: 31 });
+  assert.equal(best.rank, 1);
+  assert.equal(best.isNewBest, true);
+  assert.equal(store.getEntries()[0].name, 'CHAMP');
+
+  // Mid-run record crossing signal
+  const mgr = new ScoreComboManager(store);
+  mgr.startNewGame('CHALLENGER');
+  mgr.score = 14900;
+  const beatRes = mgr.recordDodge({ skill: 'PHANTOM', perfectTiming: true, closeShave: false });
+  assert.equal(beatRes.beatRecordNow, true);
+  const secondDodge = mgr.recordDodge({ skill: 'CUT' });
+  assert.equal(secondDodge.beatRecordNow, false, 'beatRecordNow should fire only once per run');
+});
