@@ -237,6 +237,8 @@ const ui = {
   comboValue: document.getElementById('combo-value'),
   comboMult: document.getElementById('combo-mult'),
   waveBadge: document.getElementById('wave-badge'),
+  btnWavePrev: document.getElementById('btn-wave-prev'),
+  btnWaveNext: document.getElementById('btn-wave-next'),
   defAhead: document.getElementById('def-ahead'),
   defChip: document.querySelector('.tele-def'),
   goalDist: document.getElementById('goal-dist'),
@@ -244,6 +246,7 @@ const ui = {
   btnMute: document.getElementById('btn-mute'),
   btnLab: document.getElementById('btn-lab'),
   btnRestart: document.getElementById('btn-restart'),
+  btnHudHome: document.getElementById('btn-hud-home'),
   shotLabTop: document.getElementById('shot-lab-top'),
   shotLabTelemetry: document.getElementById('shot-lab-telemetry'),
   btnLabMute: document.getElementById('btn-lab-mute'),
@@ -284,6 +287,7 @@ const ui = {
   profileChips: Array.from(document.querySelectorAll('.profile-chip')),
   playerNameInput: document.getElementById('player-name-input'),
   btnStart: document.getElementById('btn-start'),
+  btnPractice: document.getElementById('btn-practice'),
   btnShotLab: document.getElementById('btn-shot-lab'),
   titleLeaderboard: document.getElementById('title-leaderboard'),
   overlayGameOver: document.getElementById('overlay-gameover'),
@@ -305,7 +309,7 @@ const ui = {
 // ---------------------------------------------------------------------------
 // 5. Runtime State & Helpers
 // ---------------------------------------------------------------------------
-let appMode = 'MATCH'; // 'MATCH' | 'SHOT_LAB'
+let appMode = 'MATCH'; // 'MATCH' | 'PRACTICE' | 'SHOT_LAB'
 let phase = 'TITLE'; // 'TITLE' | 'WAVE_INTRO' | 'DRIBBLE' | 'SHOT_FLIGHT' | 'RESOLUTION' | 'GAME_OVER'
 let phaseTimer = 0;
 let elapsedTime = 0;
@@ -419,16 +423,17 @@ function hideWaveBanner() {
 
 function showWaveBanner(waveNum, specialKind, defCount) {
   ui.waveBanner.className = 'wave-banner';
+  const isPractice = appMode === 'PRACTICE';
   if (specialKind === 'GOLDEN') {
     ui.waveBanner.classList.add('golden');
-    ui.waveBannerKicker.textContent = '★ GOLDEN WAVE';
-    ui.waveBannerTitle.textContent = '골 넣으면 +1♥';
+    ui.waveBannerKicker.textContent = isPractice ? 'PRACTICE · ★ GOLDEN' : '★ GOLDEN WAVE';
+    ui.waveBannerTitle.textContent = isPractice ? `WAVE ${waveNum} · ${defCount} DEF` : '골 넣으면 +1♥';
   } else if (specialKind === 'WALL') {
     ui.waveBanner.classList.add('wall');
-    ui.waveBannerKicker.textContent = '🧱 THE WALL';
+    ui.waveBannerKicker.textContent = isPractice ? 'PRACTICE · 🧱 THE WALL' : '🧱 THE WALL';
     ui.waveBannerTitle.textContent = `점수 x2 · WAVE ${waveNum}`;
   } else {
-    ui.waveBannerKicker.textContent = `WAVE ${waveNum}`;
+    ui.waveBannerKicker.textContent = isPractice ? `PRACTICE · WAVE ${waveNum}` : `WAVE ${waveNum}`;
     ui.waveBannerTitle.textContent = `${defCount} DEF`;
   }
 }
@@ -481,6 +486,14 @@ function renderHearts(hearts, maxHearts, animateDiff = false) {
   prevHearts = hearts;
 }
 
+function renderInfinityHearts() {
+  ui.heartsRow.replaceChildren();
+  const badge = document.createElement('span');
+  badge.className = 'infinity-badge';
+  badge.textContent = '∞ 무한';
+  ui.heartsRow.appendChild(badge);
+}
+
 function renderLeaderboard(listEl, entries, highlightRank = null) {
   listEl.replaceChildren();
   if (!entries || entries.length === 0) {
@@ -524,21 +537,26 @@ function updateHUD(telemetry) {
   const snap = score.getSnapshot();
   ui.scoreValue.textContent = snap.score.toLocaleString();
 
-  // Live Beat #1 target pill
-  const target = snap.targetToBeat;
-  if (!target) {
-    ui.beatTarget.classList.add('hidden');
+  if (appMode === 'PRACTICE') {
+    ui.beatTarget.classList.remove('hidden', 'leading');
+    ui.beatTarget.textContent = '♾️ PRACTICE';
   } else {
-    ui.beatTarget.classList.remove('hidden');
-    if (target.isLeading) {
-      ui.beatTarget.classList.add('leading');
-      ui.beatTarget.textContent = `👑 #1 +${target.diff.toLocaleString()}`;
+    // Live Beat #1 target pill
+    const target = snap.targetToBeat;
+    if (!target) {
+      ui.beatTarget.classList.add('hidden');
     } else {
-      ui.beatTarget.classList.remove('leading');
-      ui.beatTarget.textContent =
-        target.diff === 0
-          ? `TIED ${target.targetName}`
-          : `Beat ${target.targetName} · ${target.diff.toLocaleString()}`;
+      ui.beatTarget.classList.remove('hidden');
+      if (target.isLeading) {
+        ui.beatTarget.classList.add('leading');
+        ui.beatTarget.textContent = `👑 #1 +${target.diff.toLocaleString()}`;
+      } else {
+        ui.beatTarget.classList.remove('leading');
+        ui.beatTarget.textContent =
+          target.diff === 0
+            ? `TIED ${target.targetName}`
+            : `Beat ${target.targetName} · ${target.diff.toLocaleString()}`;
+      }
     }
   }
 
@@ -579,7 +597,11 @@ function updateHUD(telemetry) {
   }
   ui.goalDist.textContent = `${Math.round(telemetry.distanceToGoal)}m`;
 
-  if (snap.hearts !== prevHearts) {
+  if (appMode === 'PRACTICE') {
+    if (!ui.heartsRow.querySelector('.infinity-badge')) {
+      renderInfinityHearts();
+    }
+  } else if (snap.hearts !== prevHearts) {
     renderHearts(snap.hearts, snap.maxHearts, true);
   }
 }
@@ -737,6 +759,31 @@ function startShotLab() {
   resetShotLabSpot();
 }
 
+function startPracticeMode(startWaveNum = 1) {
+  sound.unlock();
+  appMode = 'PRACTICE';
+  setLabOpen(false);
+
+  ui.overlayTitle.classList.add('hidden');
+  ui.overlayGameOver.classList.add('hidden');
+  ui.shotLabTop.classList.add('hidden');
+  ui.shotLabPanel.classList.add('hidden');
+  ui.recordToast.classList.add('hidden');
+
+  ui.hudTop.classList.remove('hidden');
+  ui.gestureStrip.classList.remove('hidden');
+  ui.btnHudHome.classList.remove('hidden');
+  ui.btnWavePrev.classList.remove('hidden');
+  ui.btnWaveNext.classList.remove('hidden');
+
+  applyShotStyle(shotStyle);
+  score.startNewGame(getActivePlayerName());
+  prevHearts = score.maxHearts;
+  renderInfinityHearts();
+  lastGameOverResult = null;
+  startWave(startWaveNum);
+}
+
 function startNewRun() {
   sound.unlock();
   appMode = 'MATCH';
@@ -752,11 +799,14 @@ function startNewRun() {
   ui.overlayTitle.classList.add('hidden');
   ui.overlayGameOver.classList.add('hidden');
   ui.recordToast.classList.add('hidden');
+  ui.btnHudHome.classList.add('hidden');
+  ui.btnWavePrev.classList.add('hidden');
+  ui.btnWaveNext.classList.add('hidden');
 
   applyShotStyle(shotStyle);
-  score.startNewGame(name);
-  prevHearts = score.hearts;
-  renderHearts(score.hearts, score.maxHearts, false);
+  const snap = score.startNewGame(name);
+  prevHearts = snap.hearts;
+  renderHearts(snap.hearts, snap.maxHearts, false);
   lastGameOverResult = null;
   startWave(1);
 }
@@ -777,6 +827,9 @@ function returnToTitle() {
   ui.recordToast.classList.add('hidden');
   ui.zoneVignette.classList.remove('active');
   ui.hudTop.classList.add('hidden');
+  ui.btnHudHome.classList.add('hidden');
+  ui.btnWavePrev.classList.add('hidden');
+  ui.btnWaveNext.classList.add('hidden');
   ui.shotLabTop.classList.add('hidden');
   ui.shotLabPanel.classList.add('hidden');
   ui.gestureStrip.classList.add('hidden');
@@ -859,7 +912,7 @@ function handleGesture(g) {
     defendersAheadAtShot = tel.defendersAhead;
     shotCurve = Math.max(-1, Math.min(1, res.curve ?? 0));
     const aimOffset = res.aimOffset ?? 0;
-    const fever = appMode === 'MATCH' && score.inZone;
+    const fever = appMode !== 'SHOT_LAB' && score.inZone;
 
     physics.shootFixedPower(res.originPos, shotCurve, fever, res.aimYaw, aimOffset);
     defenderLineAI.onShotFired(
@@ -940,7 +993,7 @@ function handleDodgeEvent(ev) {
     showSkillToast(`CLOSE SHAVE! +${dodgeRes.points}`, 'emerald', 0.78);
   }
 
-  if (dodgeRes.beatRecordNow) {
+  if (dodgeRes.beatRecordNow && appMode !== 'PRACTICE') {
     showRecordBanner(1.65);
   }
 }
@@ -1038,6 +1091,26 @@ function handleMiss(reason, detail = {}) {
     return;
   }
 
+  if (appMode === 'PRACTICE') {
+    score.comboCount = 0;
+    score.comboMultiplier = 1.0;
+    score.inZone = false;
+    score.hearts = score.maxHearts;
+    stadium.setZoneMode(false);
+    showResolutionCard({
+      variant,
+      kicker,
+      title,
+      sub,
+      chips: [{ label: '∞ RETRY', tone: 'cyan' }],
+    });
+
+    phase = 'RESOLUTION';
+    phaseTimer = 1.0;
+    pendingResolution = { kind: 'RETRY_WAVE', wave: currentWave };
+    return;
+  }
+
   const missRes = score.recordMiss(reason.toUpperCase());
   stadium.setZoneMode(false);
   showResolutionCard({
@@ -1107,6 +1180,11 @@ function handleGoalEvent(meta) {
     isSpecialWave: currentSpecialWave,
   });
 
+  const isPractice = appMode === 'PRACTICE';
+  if (isPractice) {
+    score.hearts = score.maxHearts;
+  }
+
   sound.playGoalCheer();
   sound.haptic([40, 20, 50, 20, 85]);
   rig.addShake(0.42);
@@ -1137,10 +1215,10 @@ function handleGoalEvent(meta) {
   if (goalRes.waveMult === 2) {
     chips.push({ label: 'WALL x2!', tone: 'magenta' });
   }
-  if (goalRes.healedHeart) {
+  if (!isPractice && goalRes.healedHeart) {
     chips.push({ label: '+1 HEART!', tone: 'gold' });
   }
-  if (goalRes.beatRecordNow) {
+  if (!isPractice && goalRes.beatRecordNow) {
     chips.push({ label: 'NEW #1 RECORD!', tone: 'gold' });
     showRecordBanner(1.8);
   }
@@ -1156,7 +1234,7 @@ function handleGoalEvent(meta) {
   hideSkillToast();
   showResolutionCard({
     variant: 'goal',
-    kicker: `WAVE ${currentWave} CLEAR`,
+    kicker: isPractice ? `PRACTICE · W${currentWave} CLEAR` : `WAVE ${currentWave} CLEAR`,
     title: headline,
     points: goalRes.points,
     sub: goalRes.totalMultiplier > 1 ? `MULTIPLIER x${goalRes.totalMultiplier.toFixed(1)}` : '',
@@ -1167,7 +1245,10 @@ function handleGoalEvent(meta) {
   phaseTimer = 1.65;
   resolutionTimeScaleTimer = 0.45;
   loop.timeScale = 0.48;
-  pendingResolution = { kind: 'NEXT_WAVE', wave: goalRes.wave };
+  pendingResolution = {
+    kind: 'NEXT_WAVE',
+    wave: isPractice ? currentWave + 1 : goalRes.wave,
+  };
 }
 
 function handlePhysicsEvents(events) {
@@ -1282,7 +1363,7 @@ const loop = new GameLoop({
       } else if (phase === 'SHOT_FLIGHT') {
         const bt = physics.getBallTransform();
         const nearGoal = bt.pos.z < PITCH.goalZ + 10 && bt.pos.z > PITCH.goalZ - 1.5;
-        const dramaticShot = Math.abs(shotCurve) > 0.15 || (appMode === 'MATCH' && score.inZone);
+        const dramaticShot = Math.abs(shotCurve) > 0.15 || (appMode !== 'SHOT_LAB' && score.inZone);
         const targetScale = nearGoal && dramaticShot ? 0.42 : 1.0;
         loop.timeScale += (targetScale - loop.timeScale) * Math.min(1, rawDt * 9);
       } else if (phase === 'RESOLUTION' && resolutionTimeScaleTimer > 0) {
@@ -1326,11 +1407,11 @@ const loop = new GameLoop({
           ? 'SHOT_CAM'
           : 'DRIBBLE';
 
-    const matchZoneActive = appMode === 'MATCH' && score.inZone && camMode !== 'TITLE';
+    const matchZoneActive = appMode !== 'SHOT_LAB' && score.inZone && camMode !== 'TITLE';
     rig.update(simDt, rigState, ballVisual, camMode, matchZoneActive);
     ballModel.sync(ballVisual, simDt * loop.timeScale, {
       inZone: matchZoneActive,
-      isGoldenWave: appMode === 'MATCH' && currentSpecialWave === 'GOLDEN',
+      isGoldenWave: appMode !== 'SHOT_LAB' && currentSpecialWave === 'GOLDEN',
     });
     syncActorVisuals(elapsedTime);
 
@@ -1345,7 +1426,7 @@ const loop = new GameLoop({
       updateConfetti(rawDt);
     }
 
-    if (appMode === 'MATCH' && phase !== 'TITLE' && phase !== 'GAME_OVER') {
+    if ((appMode === 'MATCH' || appMode === 'PRACTICE') && phase !== 'TITLE' && phase !== 'GAME_OVER') {
       updateHUD(tel);
     }
 
@@ -1387,11 +1468,31 @@ ui.playerNameInput.addEventListener('input', () => {
 });
 
 ui.btnStart.addEventListener('click', startNewRun);
+ui.btnPractice.addEventListener('click', () => startPracticeMode(1));
 ui.btnShotLab.addEventListener('click', startShotLab);
 ui.btnShotLabHome.addEventListener('click', returnToTitle);
+ui.btnHudHome.addEventListener('click', returnToTitle);
+ui.btnWavePrev.addEventListener('click', () => {
+  if (appMode !== 'PRACTICE') return;
+  sound.unlock();
+  sound.haptic(12);
+  startWave(Math.max(1, currentWave - 1));
+});
+ui.btnWaveNext.addEventListener('click', () => {
+  if (appMode !== 'PRACTICE') return;
+  sound.unlock();
+  sound.haptic(12);
+  startWave(Math.min(12, currentWave + 1));
+});
 ui.btnRematch.addEventListener('click', startNewRun);
 ui.btnHome.addEventListener('click', returnToTitle);
-ui.btnRestart.addEventListener('click', startNewRun);
+ui.btnRestart.addEventListener('click', () => {
+  if (appMode === 'PRACTICE') {
+    startPracticeMode(currentWave);
+  } else {
+    startNewRun();
+  }
+});
 
 function syncMuteButtons(muted) {
   const icon = muted ? '🔇' : '🔊';
@@ -1551,6 +1652,8 @@ window.addEventListener('keydown', (e) => {
     setLabOpen(!labOpen);
   } else if (e.code === 'KeyM') {
     handleMuteToggle();
+  } else if (e.code === 'KeyR' && appMode === 'PRACTICE' && phase !== 'TITLE') {
+    startPracticeMode(currentWave);
   } else if (e.code === 'KeyR' && appMode === 'MATCH' && phase === 'GAME_OVER') {
     startNewRun();
   } else if (e.code === 'Enter' && appMode === 'MATCH' && (phase === 'TITLE' || phase === 'GAME_OVER')) {
@@ -1578,6 +1681,8 @@ applyShotStyle(shotStyle);
 const initialMode = new URLSearchParams(window.location.search).get('mode');
 if (initialMode === 'shotlab') {
   startShotLab();
+} else if (initialMode === 'practice') {
+  startPracticeMode(1);
 } else {
   returnToTitle();
 }

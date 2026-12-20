@@ -44,12 +44,17 @@
             <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Sound" title="Sound">🔊</button>
             <button id="btn-lab" class="icon-btn" type="button" aria-label="Physics Lab" title="Physics Lab (L)">⚡</button>
             <button id="btn-restart" class="icon-btn" type="button" aria-label="Restart Run" title="Restart">↻</button>
+            <button id="btn-hud-home" class="icon-btn home-chip hidden" type="button" aria-label="Home" title="Home">HOME</button>
           </div>
         </div>
       </div>
 
       <div class="hud-row hud-row-telemetry">
-        <span id="wave-badge" class="tele-chip tele-wave">W1</span>
+        <div class="wave-stepper">
+          <button id="btn-wave-prev" class="wave-step-btn hidden" type="button" aria-label="Previous wave">◀</button>
+          <span id="wave-badge" class="tele-chip tele-wave">W1</span>
+          <button id="btn-wave-next" class="wave-step-btn hidden" type="button" aria-label="Next wave">▶</button>
+        </div>
         <span class="tele-chip tele-def"><span class="tele-key">DEF</span> <strong id="def-ahead">3</strong></span>
         <span class="tele-chip tele-dist"><strong id="goal-dist">68m</strong></span>
       </div>
@@ -195,7 +200,10 @@
         </div>
 
         <button id="btn-start" class="cta-btn" type="button">KICK OFF</button>
-        <button id="btn-shot-lab" class="secondary-btn shot-lab-entry-btn" type="button">🎯 슈팅 테스트 (Shot Lab)</button>
+        <div class="mode-btn-row">
+          <button id="btn-practice" class="secondary-btn practice-entry-btn" type="button">♾️ 무한 연습</button>
+          <button id="btn-shot-lab" class="secondary-btn shot-lab-entry-btn" type="button">🎯 슈팅 테스트</button>
+        </div>
 
         <div class="gesture-legend" aria-label="Controls">
           <div class="legend-item"><span class="legend-glyph">○</span><span>턴</span></div>
