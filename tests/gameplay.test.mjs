@@ -389,3 +389,93 @@ test('LeaderboardStore sorts Top 10, detects new #1, and reports targetToBeat', 
   const secondDodge = mgr.recordDodge({ skill: 'CUT' });
   assert.equal(secondDodge.beatRecordNow, false, 'beatRecordNow should fire only once per run');
 });
+
+test('AutoRunStriker faces goal after left/right CUT, aligns dribble ball along facingYaw, and emits aimYaw on SHOOT', () => {
+  const striker = new AutoRunStriker(DEFAULT_PITCH);
+  striker.x = 0;
+  striker.z = 10;
+
+  // Left cut moves striker to -X wing, turning right toward goal (facingYaw < 0)
+  striker.triggerGesture({ type: 'CUT', direction: -1 });
+  for (let i = 0; i < 45; i += 1) {
+    striker.update(1 / 60, 0);
+  }
+  const leftState = striker.getState();
+  assert.ok(leftState.x < -2.0, 'left CUT should place striker on left wing');
+  assert.ok(leftState.facingYaw < 0, 'after left CUT, facingYaw should be < 0 (turning right toward goal)');
+
+  // Dribble ball sits ahead along facingYaw (closer to goal X=0 than striker X on left wing)
+  const leftDribble = striker.getBallDribbleTarget();
+  const expectedFwdX = -Math.sin(leftState.facingYaw);
+  const expectedFwdZ = -Math.cos(leftState.facingYaw);
+  assert.ok(leftDribble.x > leftState.x, 'left wing dribble ball X should be closer to goal X=0 than striker X');
+  assert.ok(
+    Math.hypot(
+      leftDribble.x - (leftState.x + expectedFwdX * 1.32),
+      leftDribble.z - (leftState.z + expectedFwdZ * 1.32)
+    ) < 1e-6,
+    'dribble target should align 1.32m ahead along facingYaw when skill is NONE'
+  );
+
+  // Shooting returns aimYaw matching facingYaw and locks facingYaw afterwards
+  const shot = striker.triggerGesture({ type: 'SHOOT', curve: 0 });
+  assert.equal(shot.accepted, true);
+  assert.equal(shot.aimYaw, leftState.facingYaw);
+  striker.update(0.5, 2.0);
+  assert.equal(striker.getState().facingYaw, leftState.facingYaw, 'facingYaw should remain locked after shooting');
+
+  // Right cut moves striker to +X wing, turning left toward goal (facingYaw > 0)
+  striker.reset(1);
+  striker.x = 0;
+  striker.z = 10;
+  striker.triggerGesture({ type: 'CUT', direction: 1 });
+  for (let i = 0; i < 45; i += 1) {
+    striker.update(1 / 60, 0);
+  }
+  const rightState = striker.getState();
+  assert.ok(rightState.x > 2.0, 'right CUT should place striker on right wing');
+  assert.ok(rightState.facingYaw > 0, 'after right CUT, facingYaw should be > 0 (turning left toward goal)');
+});
+
+test('AutoRunStriker preserves wing freedom until Z < -14 outside CUT and drifts inward gently near byline', () => {
+  const striker = new AutoRunStriker(DEFAULT_PITCH);
+  striker.x = -6;
+  striker.z = 10;
+  striker.targetX = -6;
+
+  // Midfield run preserves full targetX
+  striker.update(0.5, 0);
+  assert.ok(striker.z > -14);
+  assert.equal(striker.targetX, -6);
+
+  // Near goal line (z < -14) outside CUT gently drifts targetX inward
+  striker.z = -16;
+  striker.update(0.5, 0);
+  assert.ok(striker.targetX > -6 && striker.targetX < -4.5, 'targetX should gently drift toward center when z < -14 and not cutting');
+
+  // During CUT near goal line, targetX is preserved (no inward drift)
+  striker.triggerGesture({ type: 'CUT', direction: -1 });
+  const cutTargetX = striker.targetX;
+  striker.update(0.05, 0);
+  assert.equal(striker.targetX, cutTargetX);
+});
+
+test('DefenderLineAI.onShotFired predicts angled left-wing straight shot near goal center and computes Euclidean distanceToGoal', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  ai.spawnWave(1);
+
+  const shotX = -6;
+  const shotZ = -10;
+  const aimYaw = Math.atan2(shotX, Math.max(4.5, shotZ - DEFAULT_PITCH.goalZ));
+  ai.onShotFired(shotX, shotZ, 0, 27.5, aimYaw);
+
+  assert.ok(
+    Math.abs(ai.gk.targetDiveX) < 0.8,
+    `expected GK targetDiveX near goal center, got ${ai.gk.targetDiveX}`
+  );
+
+  // Verify Euclidean distanceToGoal: hypot(-6, -10 - (-34)) = hypot(-6, 24) = 24.738... -> 24.7
+  const telemetry = ai.getLaneTelemetry(shotX, shotZ);
+  assert.equal(telemetry.distanceToGoal, 24.7);
+});
+

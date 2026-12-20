@@ -190,13 +190,19 @@ export class DefenderLineAI {
     return [closest.id];
   }
 
-  onShotFired(shotOriginX, shotOriginZ, curve = 0, speed = 27.5) {
+  onShotFired(shotOriginX, shotOriginZ, curve = 0, speed = 27.5, aimYaw = 0) {
+    const safeYaw = Number.isFinite(aimYaw) ? aimYaw : 0;
+    const safeCurve = Number.isFinite(curve) ? curve : 0;
+    const safeSpeed = Math.max(8, Number.isFinite(speed) ? speed : 27.5);
+    const launchYaw = safeYaw + safeCurve * 0.08;
+    const vx = -Math.sin(launchYaw) * safeSpeed;
+    const vz = -Math.cos(launchYaw) * safeSpeed;
     const gkZ = this.pitch.goalZ + 1.8;
-    const distZ = Math.max(0.5, shotOriginZ - gkZ);
-    const safeSpeed = Math.max(8, speed);
-    const flightTime = distZ / safeSpeed;
-    const curveBend = curve * 2.6 * Math.min(1.4, flightTime / 0.8);
-    const predictedX = shotOriginX + curveBend;
+    const t = Math.max(0.05, (gkZ - shotOriginZ) / Math.min(-1, vz));
+    const speedXZ = Math.hypot(vx, vz);
+    const perpRightX = speedXZ > 1e-6 ? -vz / speedXZ : 1;
+    const a = safeCurve * 18.0;
+    const predictedX = shotOriginX + vx * t + 0.5 * a * 0.78 * perpRightX * t * t;
 
     this.gk.reactionTimer = Math.max(0.11, 0.18 - (this.wave - 1) * 0.015);
     this.gk.diveSpeed = Math.min(9.4, 7.2 + (this.wave - 1) * 0.4);
@@ -446,7 +452,7 @@ export class DefenderLineAI {
 
     return {
       defendersAhead,
-      distanceToGoal: Math.max(0, Math.round((strikerZ - this.pitch.goalZ) * 10) / 10),
+      distanceToGoal: Math.round(Math.hypot(strikerX, Math.max(0, strikerZ - this.pitch.goalZ)) * 10) / 10,
       openAngles: {
         left: isLaneClear(-2.4),
         center: isLaneClear(0),

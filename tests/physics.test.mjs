@@ -122,7 +122,7 @@ test('goal detection reports distance and topCorner metadata', () => {
   const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal'));
   const goal = events.find((e) => e.type === 'goal');
   assert.ok(goal, 'shot should score in upper-right corner');
-  assert.equal(goal.meta.distance, 12);
+  assert.ok(Math.abs(goal.meta.distance - Math.hypot(3.1, 12)) < 1e-6, `expected Euclidean distance ~${Math.hypot(3.1, 12)}, got ${goal.meta.distance}`);
   assert.equal(goal.meta.postAndIn, false);
   assert.equal(goal.meta.topCorner, true, `expected topCorner=true for impact (${goal.meta.impactX}, ${goal.meta.impactY})`);
 });
@@ -225,3 +225,68 @@ test('setModifiers scales gravity and Magnus curve force', () => {
   assert.ok(pwLow.getBallTransform().pos.y > pwBase.getBallTransform().pos.y, 'lower gravity keeps ball higher');
   assert.ok(pwLow.getBallTransform().pos.x > pwBase.getBallTransform().pos.x, 'higher curveScale bends ball farther');
 });
+
+test('angled straight shot from left wing follows aimYaw and scores near center', () => {
+  const pw = new PhysicsWorld();
+  const origin = { x: -6.5, y: 0, z: -14 };
+  const aimYaw = Math.atan2(origin.x, origin.z - PITCH.goalZ); // Math.atan2(-6.5, 20)
+
+  pw.resetRun([]);
+  pw.shootFixedPower(origin, 0, false, aimYaw);
+
+  const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal' || e.type === 'wide'));
+  const goal = events.find((e) => e.type === 'goal');
+  assert.ok(goal, `angled straight shot from left wing should score (events: ${JSON.stringify(events)})`);
+  assert.ok(
+    Math.abs(goal.meta.impactX) < 1.0,
+    `expected impactX near goal center (|x| < 1.0), got ${goal.meta.impactX}`
+  );
+  assert.ok(
+    Math.abs(goal.meta.distance - Math.hypot(-6.5, 20)) < 1e-6,
+    `expected Euclidean shotDistance ~${Math.hypot(-6.5, 20)}, got ${goal.meta.distance}`
+  );
+});
+
+test('angled curved shots from left wing bend right vs left perpendicular to flight velocity', () => {
+  const origin = { x: -6.5, y: 0, z: -14 };
+  const aimYaw = Math.atan2(origin.x, origin.z - PITCH.goalZ); // Math.atan2(-6.5, 20)
+  const rightX = Math.cos(aimYaw);
+  const rightZ = -Math.sin(aimYaw);
+
+  const shootAndSample = (curve) => {
+    const pw = new PhysicsWorld();
+    pw.resetRun([]);
+    pw.shootFixedPower(origin, curve, false, aimYaw);
+    for (let i = 0; i < 40; i++) pw.step(1 / 60);
+    return pw.getBallTransform().pos;
+  };
+
+  const straightPos = shootAndSample(0);
+  const rightCurvePos = shootAndSample(0.75);
+  const leftCurvePos = shootAndSample(-0.75);
+
+  const rightLatOffset =
+    (rightCurvePos.x - straightPos.x) * rightX +
+    (rightCurvePos.z - straightPos.z) * rightZ;
+  const leftLatOffset =
+    (leftCurvePos.x - straightPos.x) * rightX +
+    (leftCurvePos.z - straightPos.z) * rightZ;
+
+  assert.ok(
+    rightLatOffset > 0.8,
+    `right curl from left wing should bend screen-right relative to aimYaw line: offset=${rightLatOffset}`
+  );
+  assert.ok(
+    leftLatOffset < -0.8,
+    `left curl from left wing should bend screen-left relative to aimYaw line: offset=${leftLatOffset}`
+  );
+  assert.ok(
+    rightCurvePos.x > straightPos.x + 0.8,
+    `right curl final X (${rightCurvePos.x}) should exceed straight X (${straightPos.x})`
+  );
+  assert.ok(
+    leftCurvePos.x < straightPos.x - 0.8,
+    `left curl final X (${leftCurvePos.x}) should be left of straight X (${straightPos.x})`
+  );
+});
+

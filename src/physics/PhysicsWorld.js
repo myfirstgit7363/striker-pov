@@ -335,18 +335,25 @@ export class PhysicsWorld {
     if (this.ballBody.position.y <= PITCH.ballRadius + 0.05) return;
     if (Math.abs(this.shotCurve) <= 0.01) return;
 
-    const speedXZ = Math.hypot(this.ballBody.velocity.x, this.ballBody.velocity.z);
-    if (speedXZ <= 0.01) return;
+    const vx = this.ballBody.velocity.x;
+    const vz = this.ballBody.velocity.z;
+    const speedXZ = Math.hypot(vx, vz);
+    if (speedXZ < 0.5) return;
 
-    const fx =
+    // Right-hand perpendicular to horizontal flight velocity (Y-up: vel x up = (-vz, 0, vx))
+    const perpRightX = -vz / speedXZ;
+    const perpRightZ = vx / speedXZ;
+
+    const mag =
       this.shotCurve *
       MAGNUS_ACCEL *
       (this.feverBoost ? 1.35 : 1.0) *
       (speedXZ / FIXED_SHOT_SPEED) *
-      this.ballBody.mass *
+      BALL_MASS *
       this.modifiers.curveScale;
 
-    this.ballBody.force.x += fx;
+    this.ballBody.force.x += perpRightX * mag;
+    this.ballBody.force.z += perpRightZ * mag;
   }
 
   _computeMissCm(x, y) {
@@ -472,35 +479,38 @@ export class PhysicsWorld {
   }
 
   /**
-   * Launches a locked-speed shot with opposite initial offset and Magnus curl spin.
+   * Launches a locked-speed shot along aimYaw with opposite initial offset and Magnus curl spin.
    */
-  shootFixedPower(originPos, curve = 0, feverBoost = false) {
+  shootFixedPower(originPos, curve = 0, feverBoost = false, aimYaw = 0) {
+    const safeYaw = Number.isFinite(aimYaw) ? aimYaw : 0;
     const safeCurve = clamp(curve, -1, 1);
+    const fwdX = -Math.sin(safeYaw);
+    const fwdZ = -Math.cos(safeYaw);
 
     this.inFlight = true;
     this.resolved = false;
     this.hitPost = false;
     this.shotCurve = safeCurve;
     this.feverBoost = Boolean(feverBoost);
-    this.shotDistance = Math.max(0, originPos.z - PITCH.goalZ);
+    this.shotDistance = Math.hypot(originPos.x, Math.max(0, originPos.z - PITCH.goalZ));
     this.flightTime = 0;
     this._lastPostTime = -1;
     this._pendingEvents = [];
 
     this.ballBody.collisionFilterMask = GROUP_ENV | GROUP_DEFENDER | GROUP_GK;
     this.ballBody.position.set(
-      originPos.x,
+      originPos.x + fwdX * 0.9,
       PITCH.ballRadius + 0.06,
-      originPos.z - 0.85
+      originPos.z + fwdZ * 0.9
     );
     this.ballBody.force.set(0, 0, 0);
     this.ballBody.torque.set(0, 0, 0);
 
-    // Opposite launch angle creates authentic banana kick back toward the aim lane
-    const launchAngle = -safeCurve * LAUNCH_OFFSET_RAD;
-    const vx = Math.sin(launchAngle) * FIXED_SHOT_SPEED;
+    // Opposite launch offset so right curl (curve > 0) launches slightly screen-left and bends hard screen-right
+    const launchYaw = safeYaw + safeCurve * LAUNCH_OFFSET_RAD;
+    const vx = -Math.sin(launchYaw) * FIXED_SHOT_SPEED;
     const vy = FIXED_SHOT_LOFT;
-    const vz = -Math.cos(launchAngle) * FIXED_SHOT_SPEED;
+    const vz = -Math.cos(launchYaw) * FIXED_SHOT_SPEED;
 
     this.ballBody.velocity.set(vx, vy, vz);
     this.ballBody.angularVelocity.set(0, -safeCurve * 18, 0);

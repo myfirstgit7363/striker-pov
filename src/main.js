@@ -684,8 +684,8 @@ function handleGesture(g) {
     defendersAheadAtShot = tel.defendersAhead;
     shotCurve = Math.max(-1, Math.min(1, res.curve ?? 0));
 
-    physics.shootFixedPower(res.originPos, shotCurve, score.inZone);
-    defenderLineAI.onShotFired(res.originPos.x, res.originPos.z, shotCurve, FIXED_SHOT_SPEED);
+    physics.shootFixedPower(res.originPos, shotCurve, score.inZone, res.aimYaw);
+    defenderLineAI.onShotFired(res.originPos.x, res.originPos.z, shotCurve, FIXED_SHOT_SPEED, res.aimYaw);
 
     phase = 'SHOT_FLIGHT';
     gesture.setEnabled(false);
@@ -911,7 +911,8 @@ const loop = new GameLoop({
     if (labOpen) return;
 
     if (phase === 'DRIBBLE') {
-      striker.update(dt);
+      const gkX = defenderLineAI.getGoalkeeper().x;
+      striker.update(dt, gkX);
       const strikerState = striker.getState();
       const target = striker.getBallDribbleTarget();
       physics.setBallDribbleTarget(target.x, target.z, dt);

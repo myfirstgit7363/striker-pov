@@ -32,6 +32,7 @@ export class AutoRunStriker {
     this.lastSkillTime = -99;
     this.lastSkillType = 'NONE';
     this.elapsed = 0;
+    this.facingYaw = 0;
   }
 
   triggerGesture(gesture, defenderLineAI = null) {
@@ -88,6 +89,7 @@ export class AutoRunStriker {
           skill: 'SHOOT',
           stunnedIds: [],
           curve: gesture.curve ?? 0,
+          aimYaw: this.facingYaw,
           originPos: { x: this.x, y: 0, z: this.z },
         };
       }
@@ -96,7 +98,7 @@ export class AutoRunStriker {
     }
   }
 
-  update(dt) {
+  update(dt, gkX = 0) {
     if (dt <= 0) return;
 
     this.elapsed += dt;
@@ -120,10 +122,24 @@ export class AutoRunStriker {
 
     this.z = Math.max(minZ, this.z - forwardSpeed * dt);
 
+    if (this.z < -14 && this.skill !== 'CUT') {
+      this.targetX *= Math.exp(-0.28 * dt);
+    }
+
     const lateralRate = this.skill === 'CUT' ? 14.0 : 9.5;
     const alpha = 1 - Math.exp(-lateralRate * dt);
     const maxLateralX = this.pitch.halfWidth - 1.0;
     this.x = clamp(this.x + (this.targetX - this.x) * alpha, -maxLateralX, maxLateralX);
+
+    const progress =
+      this.skillDuration > 0 ? clamp(1 - this.skillTimer / this.skillDuration, 0, 1) : 0;
+    const goalTargetX = clamp((Number.isFinite(gkX) ? gkX : 0) * 0.3, -1.8, 1.8);
+    const goalYaw = Math.atan2(this.x - goalTargetX, Math.max(4.5, this.z - this.pitch.goalZ));
+    const desiredYaw =
+      this.skill === 'CUT'
+        ? goalYaw - this.skillDir * 0.14 * Math.sin(progress * Math.PI)
+        : goalYaw;
+    this.facingYaw += (desiredYaw - this.facingYaw) * (1 - Math.exp(-8.5 * dt));
 
     this.vx = (this.x - prevX) / dt;
     this.vz = (this.z - prevZ) / dt;
@@ -141,21 +157,26 @@ export class AutoRunStriker {
   getBallDribbleTarget() {
     const progress =
       this.skillDuration > 0 ? clamp(1 - this.skillTimer / this.skillDuration, 0, 1) : 0;
-    let offsetX = 0;
-    let offsetZ = -1.25;
+    let offsetLat = 0;
+    let dist = 1.32;
 
     if (this.skill === 'CUT') {
-      offsetX = this.skillDir * 0.28 * Math.sin(progress * Math.PI);
+      offsetLat = this.skillDir * 0.28 * Math.sin(progress * Math.PI);
     } else if (this.skill === 'PHANTOM') {
-      offsetX = this.skillDir * 0.34 * Math.sin(progress * Math.PI * 2);
+      offsetLat = this.skillDir * 0.34 * Math.sin(progress * Math.PI * 2);
     } else if (this.skill === 'MARSEILLE') {
-      offsetX = this.skillDir * 0.16 * Math.sin(progress * Math.PI * 2);
-      offsetZ = -1.05;
+      offsetLat = this.skillDir * 0.16 * Math.sin(progress * Math.PI * 2);
+      dist = 1.12;
     }
 
+    const fwdX = -Math.sin(this.facingYaw);
+    const fwdZ = -Math.cos(this.facingYaw);
+    const rightX = Math.cos(this.facingYaw);
+    const rightZ = -Math.sin(this.facingYaw);
+
     return {
-      x: this.x + offsetX,
-      z: this.z + offsetZ,
+      x: this.x + fwdX * dist + rightX * offsetLat,
+      z: this.z + fwdZ * dist + rightZ * offsetLat,
     };
   }
 
@@ -165,6 +186,7 @@ export class AutoRunStriker {
       z: this.z,
       vx: this.vx,
       vz: this.vz,
+      facingYaw: this.facingYaw,
       skill: this.skill,
       skillProgress:
         this.skillDuration > 0 ? clamp(1 - this.skillTimer / this.skillDuration, 0, 1) : 0,
