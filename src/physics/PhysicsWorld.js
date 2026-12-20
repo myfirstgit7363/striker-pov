@@ -18,6 +18,7 @@ export const FIXED_SHOT_SPEED = 27.5;  // Locked shot speed (m/s)
 export const FIXED_SHOT_LOFT = 5.6;    // Locked upward velocity (m/s)
 export const BASE_GRAVITY = -12.5;     // Arcade gravity (m/s^2)
 export const LAUNCH_OFFSET_RAD = 0.08; // Initial opposite offset for banana kick
+export const MAX_AIM_SHIFT_RAD = 0.23; // Max lateral aim shift at |aimOffset| = 1
 export const MAGNUS_ACCEL = 18.0;      // Lateral acceleration at curve=1, full speed
 
 // Collision bitmasks
@@ -107,6 +108,7 @@ export class PhysicsWorld {
     this.hitPost = false;
     this.resolved = false;
     this.shotCurve = 0;
+    this.shotAimOffset = 0;
     this.shotDistance = 0;
     this.feverBoost = false;
     this.flightTime = 0;
@@ -432,6 +434,7 @@ export class PhysicsWorld {
     this.hitPost = false;
     this.resolved = false;
     this.shotCurve = 0;
+    this.shotAimOffset = 0;
     this.shotDistance = 0;
     this.feverBoost = false;
     this.flightTime = 0;
@@ -479,18 +482,22 @@ export class PhysicsWorld {
   }
 
   /**
-   * Launches a locked-speed shot along aimYaw with opposite initial offset and Magnus curl spin.
+   * Launches a locked-speed shot along aimYaw shifted by aimOffset, with opposite initial offset and Magnus curl spin.
    */
-  shootFixedPower(originPos, curve = 0, feverBoost = false, aimYaw = 0) {
+  shootFixedPower(originPos, curve = 0, feverBoost = false, aimYaw = 0, aimOffset = 0) {
     const safeYaw = Number.isFinite(aimYaw) ? aimYaw : 0;
-    const safeCurve = clamp(curve, -1, 1);
-    const fwdX = -Math.sin(safeYaw);
-    const fwdZ = -Math.cos(safeYaw);
+    const safeCurve = clamp(Number.isFinite(curve) ? curve : 0, -1, 1);
+    const safeAimOffset = clamp(Number.isFinite(aimOffset) ? aimOffset : 0, -1, 1);
+    // Positive aimOffset = screen-right = negative yaw in Three.js Y-up
+    const aimedYaw = safeYaw - safeAimOffset * MAX_AIM_SHIFT_RAD;
+    const fwdX = -Math.sin(aimedYaw);
+    const fwdZ = -Math.cos(aimedYaw);
 
     this.inFlight = true;
     this.resolved = false;
     this.hitPost = false;
     this.shotCurve = safeCurve;
+    this.shotAimOffset = safeAimOffset;
     this.feverBoost = Boolean(feverBoost);
     this.shotDistance = Math.hypot(originPos.x, Math.max(0, originPos.z - PITCH.goalZ));
     this.flightTime = 0;
@@ -507,7 +514,7 @@ export class PhysicsWorld {
     this.ballBody.torque.set(0, 0, 0);
 
     // Opposite launch offset so right curl (curve > 0) launches slightly screen-left and bends hard screen-right
-    const launchYaw = safeYaw + safeCurve * LAUNCH_OFFSET_RAD;
+    const launchYaw = aimedYaw + safeCurve * LAUNCH_OFFSET_RAD;
     const vx = -Math.sin(launchYaw) * FIXED_SHOT_SPEED;
     const vy = FIXED_SHOT_LOFT;
     const vz = -Math.cos(launchYaw) * FIXED_SHOT_SPEED;
@@ -622,6 +629,7 @@ export class PhysicsWorld {
           meta: {
             distance: this.shotDistance,
             curve: this.shotCurve,
+            aimOffset: this.shotAimOffset,
             topCorner,
             postAndIn: this.hitPost,
             impactX,

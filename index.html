@@ -55,6 +55,21 @@
       </div>
     </header>
 
+    <!-- Compact Shot Lab Top Bar -->
+    <header id="shot-lab-top" class="shot-lab-top hidden" aria-live="polite">
+      <div class="shot-lab-top-row">
+        <span class="shot-lab-badge">🎯 SHOT LAB</span>
+        <div class="hud-toolbar">
+          <button id="btn-lab-mute" class="icon-btn" type="button" aria-label="Toggle Sound" title="Sound">🔊</button>
+          <button id="btn-lab-physics" class="icon-btn" type="button" aria-label="Physics Lab" title="Physics Lab (L)">⚡</button>
+          <button id="btn-shot-lab-home" class="lab-home-btn" type="button" aria-label="Back to Home">HOME</button>
+        </div>
+      </div>
+      <div class="shot-lab-tele-row">
+        <div id="shot-lab-telemetry" class="shot-lab-telemetry">A 방향커브 · SWIPE TO SHOOT</div>
+      </div>
+    </header>
+
     <!-- Collapsible Physics Lab Drawer (hidden by default) -->
     <aside id="physics-lab" class="lab-drawer hidden" aria-label="Physics Lab">
       <div class="lab-header">
@@ -127,6 +142,36 @@
       ○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · ↑/↖/↗ 슛
     </div>
 
+    <!-- Compact Shot Lab Bottom Panel -->
+    <section id="shot-lab-panel" class="shot-lab-panel hidden" aria-label="Shot Lab Controls">
+      <div class="lab-panel-row lab-style-row">
+        <div class="lab-segmented" role="group" aria-label="Swipe Shot Style">
+          <button class="lab-chip lab-style-chip active" type="button" data-shot-style="ANGLE_CURL">A 방향커브</button>
+          <button class="lab-chip lab-style-chip" type="button" data-shot-style="ARC_DRAW">B 궤적그리기</button>
+          <button class="lab-chip lab-style-chip" type="button" data-shot-style="HOOK_FLICK">C 끝꺾기</button>
+        </div>
+      </div>
+      <div id="shot-style-hint" class="shot-style-hint">↑ 직선 · ↗ 우측 감아차기 · ↖ 좌측 감아차기</div>
+      <div class="lab-panel-row lab-setup-row">
+        <div class="lab-chip-group" role="group" aria-label="Position">
+          <button class="lab-chip" type="button" data-lab-pos="-4.8">좌</button>
+          <button class="lab-chip active" type="button" data-lab-pos="0">중</button>
+          <button class="lab-chip" type="button" data-lab-pos="4.8">우</button>
+        </div>
+        <div class="lab-chip-group" role="group" aria-label="Distance">
+          <button class="lab-chip" type="button" data-lab-dist="14">14m</button>
+          <button class="lab-chip active" type="button" data-lab-dist="20">20m</button>
+          <button class="lab-chip" type="button" data-lab-dist="26">26m</button>
+        </div>
+        <div class="lab-chip-group" role="group" aria-label="Defender">
+          <button class="lab-chip active" type="button" data-lab-def="SWAY">이동</button>
+          <button class="lab-chip" type="button" data-lab-def="STATIC">고정</button>
+          <button class="lab-chip" type="button" data-lab-def="NONE">없음</button>
+        </div>
+        <button id="btn-lab-vec" class="lab-chip lab-vec-chip" type="button">화살표</button>
+      </div>
+    </section>
+
     <!-- Title Overlay -->
     <section id="overlay-title" class="overlay-backdrop">
       <div class="modal-card title-card">
@@ -150,6 +195,7 @@
         </div>
 
         <button id="btn-start" class="cta-btn" type="button">KICK OFF</button>
+        <button id="btn-shot-lab" class="secondary-btn shot-lab-entry-btn" type="button">🎯 슈팅 테스트 (Shot Lab)</button>
 
         <div class="gesture-legend" aria-label="Controls">
           <div class="legend-item"><span class="legend-glyph">○</span><span>턴</span></div>

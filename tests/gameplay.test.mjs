@@ -479,3 +479,163 @@ test('DefenderLineAI.onShotFired predicts angled left-wing straight shot near go
   assert.equal(telemetry.distanceToGoal, 24.7);
 });
 
+test('AutoRunStriker setupShotLabSpot holds Z stationary, allows lateral CUT, and forwards aimOffset/shotStyle on SHOOT', () => {
+  const striker = new AutoRunStriker(DEFAULT_PITCH);
+  striker.setupShotLabSpot({ x: -6, distance: 18, gkX: 1.0 });
+
+  const expectedZ = DEFAULT_PITCH.goalZ + 18; // -16
+  const expectedYaw = Math.atan2(-6 - 0.3, 18);
+  assert.equal(striker.x, -6);
+  assert.equal(striker.z, expectedZ);
+  assert.equal(striker.vx, 0);
+  assert.equal(striker.vz, 0);
+  assert.ok(Math.abs(striker.facingYaw - expectedYaw) < 1e-6);
+
+  // Keeps z stationary and preserves targetX (no byline inward drift even at z < -14)
+  striker.update(0.5, 1.0);
+  assert.equal(striker.z, expectedZ);
+  assert.equal(striker.vz, 0);
+  assert.equal(striker.targetX, -6);
+  assert.equal(striker.x, -6);
+
+  // Lateral CUT still eases x sideways while keeping z stationary
+  const runBeforeCut = striker.runCycle;
+  const cutRes = striker.triggerGesture({ type: 'CUT', direction: 1 });
+  assert.equal(cutRes.accepted, true);
+  striker.update(0.15, 0);
+  assert.ok(striker.x > -6, 'CUT should move striker laterally in Shot Lab');
+  assert.equal(striker.z, expectedZ, 'z should stay stationary during CUT in Shot Lab');
+  assert.equal(striker.vz, 0);
+  assert.ok(striker.runCycle > runBeforeCut, 'runCycle should advance with lateral movement');
+
+  // SHOOT forwards aimOffset and shotStyle
+  const shotRes = striker.triggerGesture({
+    type: 'SHOOT',
+    curve: -0.45,
+    aimOffset: 0.65,
+    shotStyle: 'TRIVELA',
+  });
+  assert.equal(shotRes.accepted, true);
+  assert.equal(shotRes.curve, -0.45);
+  assert.equal(shotRes.aimOffset, 0.65);
+  assert.equal(shotRes.shotStyle, 'TRIVELA');
+  assert.equal(shotRes.aimYaw, striker.facingYaw);
+
+  // Defaults and clamping
+  striker.setupShotLabSpot({ x: 20, distance: 2 });
+  assert.equal(striker.x, 8.5);
+  assert.equal(striker.z, DEFAULT_PITCH.goalZ + 10);
+  const defaultShot = striker.triggerGesture({ type: 'SHOOT', curve: 0 });
+  assert.equal(defaultShot.aimOffset, 0);
+  assert.equal(defaultShot.shotStyle, 'ANGLE_CURL');
+
+  // reset() exits stationary Shot Lab mode
+  striker.reset(1);
+  assert.equal(striker.shotLabStationary, false);
+  striker.update(0.2);
+  assert.ok(striker.z < DEFAULT_PITCH.startZ);
+});
+
+test('DefenderLineAI spawnShotLab supports SWAY, STATIC, and NONE with no tackles or GK rush', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+
+  // SWAY mode oscillates smoothly around labBaseX without emitting tackles or dodges
+  const sway = ai.spawnShotLab({ strikerX: 0, distance: 20, defenderMode: 'SWAY' });
+  assert.equal(sway.isSpecialWave, null);
+  assert.equal(sway.defenders.length, 1);
+  assert.equal(sway.defenders[0].role, 'BLOCKER');
+  assert.equal(sway.defenders[0].number, 6);
+  assert.equal(sway.goalkeeper.role, 'GK');
+
+  const initialSwayX = ai.defenders[0].x;
+  const expectedBZ = DEFAULT_PITCH.goalZ + 20 - 5.8;
+  assert.ok(Math.abs(ai.defenders[0].z - expectedBZ) < 1e-6);
+
+  const overlapStriker = {
+    x: initialSwayX,
+    z: expectedBZ - 1.5,
+    vx: 0,
+    vz: 0,
+    skill: 'NONE',
+    hasShot: false,
+    lastSkillTime: -99,
+    lastSkillType: 'NONE',
+    elapsed: 0,
+  };
+
+  let minX = initialSwayX;
+  let maxX = initialSwayX;
+  for (let i = 0; i < 160; i += 1) {
+    const events = ai.update(0.025, overlapStriker, false);
+    assert.equal(events.length, 0, 'Shot Lab should never emit tackled or dodged events');
+    minX = Math.min(minX, ai.defenders[0].x);
+    maxX = Math.max(maxX, ai.defenders[0].x);
+  }
+  assert.ok(maxX > initialSwayX + 2.0, `SWAY should oscillate right, got maxX=${maxX}`);
+  assert.ok(minX < initialSwayX - 2.0, `SWAY should oscillate left, got minX=${minX}`);
+  assert.ok(maxX <= 5.5 && minX >= -5.5, 'SWAY should stay clamped within [-5.5, 5.5]');
+  assert.equal(ai.gk.rushActive, false, 'GK must not rush out in Shot Lab');
+
+  // STATIC mode stays planted on the right side of the lane
+  const staticLab = ai.spawnShotLab({ strikerX: 1, distance: 20, defenderMode: 'STATIC' });
+  assert.equal(staticLab.defenders.length, 1);
+  const startStaticX = staticLab.defenders[0].x;
+  const t = 5.8 / 20;
+  const bx = 1 * (1 - t);
+  assert.ok(Math.abs(startStaticX - (bx + 0.65)) < 1e-6);
+  for (let i = 0; i < 40; i += 1) {
+    const events = ai.update(0.025, { ...overlapStriker, x: 4, z: DEFAULT_PITCH.goalZ + 5 }, false);
+    assert.equal(events.length, 0);
+  }
+  assert.equal(ai.defenders[0].x, startStaticX, 'STATIC blocker X should stay planted');
+  assert.equal(ai.gk.rushActive, false, 'GK must never rush out even when striker is within 8.5m');
+  assert.ok(ai.gk.x > 0.5, 'GK should track strikerX * 0.45 before shot');
+
+  // NONE mode spawns 0 defenders
+  const noneLab = ai.spawnShotLab({ strikerX: 0, distance: 20, defenderMode: 'NONE' });
+  assert.equal(noneLab.defenders.length, 0);
+  assert.equal(noneLab.goalkeeper.role, 'GK');
+  assert.equal(ai.update(0.05, overlapStriker, false).length, 0);
+
+  // spawnWave exits Shot Lab mode
+  ai.spawnWave(1);
+  assert.equal(ai.isShotLab, false);
+});
+
+test('Phantom Dribble stuns the Shot Lab blocker and slides it sideways', () => {
+  const striker = new AutoRunStriker(DEFAULT_PITCH);
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  striker.setupShotLabSpot({ x: 0, distance: 20, gkX: 0 });
+  ai.spawnShotLab({ strikerX: 0, distance: 20, defenderMode: 'SWAY' });
+
+  const initialX = ai.defenders[0].x;
+  const res = striker.triggerGesture({ type: 'PHANTOM_DRIBBLE', firstDir: 1 }, ai);
+  assert.equal(res.accepted, true);
+  assert.deepEqual(res.stunnedIds, ['lab-blocker-1']);
+  assert.ok(ai.defenders[0].stunTimer > 0);
+
+  for (let i = 0; i < 30; i += 1) {
+    striker.update(1 / 60, ai.gk.x);
+    ai.update(1 / 60, striker.getState(), false);
+  }
+  assert.ok(ai.defenders[0].x < initialX - 1.5, 'stunned lab blocker should slide away');
+});
+
+test('DefenderLineAI onShotFired shifts GK targetDiveX with aimOffset and uses balanced Shot Lab reaction', () => {
+  const ai = new DefenderLineAI(DEFAULT_PITCH);
+  ai.spawnShotLab({ strikerX: 0, distance: 20, defenderMode: 'NONE' });
+
+  const shotZ = DEFAULT_PITCH.goalZ + 20;
+  ai.onShotFired(0, shotZ, 0, 27.5, 0, 0.7);
+  const rightDiveX = ai.gk.targetDiveX;
+  assert.ok(rightDiveX > 0.5, `aimOffset > 0 should shift targetDiveX right, got ${rightDiveX}`);
+  assert.equal(ai.gk.reactionTimer, 0.16);
+  assert.equal(ai.gk.diveSpeed, 7.8);
+
+  ai.onShotFired(0, shotZ, 0, 27.5, 0, -0.7);
+  const leftDiveX = ai.gk.targetDiveX;
+  assert.ok(leftDiveX < -0.5, `aimOffset < 0 should shift targetDiveX left, got ${leftDiveX}`);
+  assert.ok(Math.abs(leftDiveX + rightDiveX) < 1e-6, 'symmetric aimOffset should mirror targetDiveX');
+  assert.equal(ai.gk.reactionTimer, 0.16);
+  assert.equal(ai.gk.diveSpeed, 7.8);
+});

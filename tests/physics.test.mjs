@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   PITCH,
   FIXED_SHOT_SPEED,
+  MAX_AIM_SHIFT_RAD,
   GROUP_DEFENDER,
   GROUP_GK,
   PhysicsWorld,
@@ -288,5 +289,43 @@ test('angled curved shots from left wing bend right vs left perpendicular to fli
     leftCurvePos.x < straightPos.x - 0.8,
     `left curl final X (${leftCurvePos.x}) should be left of straight X (${straightPos.x})`
   );
+});
+
+test('aimOffset shifts straight shot laterally and is reported in goal meta', () => {
+  assert.equal(MAX_AIM_SHIFT_RAD, 0.23);
+
+  const pwRight = new PhysicsWorld();
+  pwRight.resetRun([]);
+  pwRight.shootFixedPower({ x: 0, y: 0, z: -18 }, 0, false, 0, 0.8);
+  const rightEvents = stepUntil(pwRight, 120, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'goal' || e.type === 'wide')
+  );
+  const rightGoal = rightEvents.find((e) => e.type === 'goal');
+  assert.ok(rightGoal, `right-aimed shot should score (events: ${JSON.stringify(rightEvents)})`);
+  assert.ok(
+    rightGoal.meta.impactX > 2.0,
+    `expected right-aimed shot impactX > 2.0, got ${rightGoal.meta.impactX}`
+  );
+  assert.equal(rightGoal.meta.aimOffset, 0.8);
+  assert.equal(rightGoal.meta.curve, 0);
+
+  const pwLeft = new PhysicsWorld();
+  pwLeft.resetRun([]);
+  pwLeft.shootFixedPower({ x: 0, y: 0, z: -18 }, 0, false, 0, -0.8);
+  const leftEvents = stepUntil(pwLeft, 120, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'goal' || e.type === 'wide')
+  );
+  const leftGoal = leftEvents.find((e) => e.type === 'goal');
+  assert.ok(leftGoal, `left-aimed shot should score (events: ${JSON.stringify(leftEvents)})`);
+  assert.ok(
+    leftGoal.meta.impactX < -2.0,
+    `expected left-aimed shot impactX < -2.0, got ${leftGoal.meta.impactX}`
+  );
+  assert.equal(leftGoal.meta.aimOffset, -0.8);
+  assert.equal(leftGoal.meta.curve, 0);
+
+  // resetRun clears shotAimOffset
+  pwLeft.resetRun([]);
+  assert.equal(pwLeft.shotAimOffset, 0);
 });
 

@@ -33,6 +33,29 @@ export class AutoRunStriker {
     this.lastSkillType = 'NONE';
     this.elapsed = 0;
     this.facingYaw = 0;
+    this.shotLabStationary = false;
+  }
+
+  setupShotLabSpot({ x = 0, distance = 20, gkX = 0 } = {}) {
+    this.shotLabStationary = true;
+    this.hasShot = false;
+    this.x = clamp(Number.isFinite(x) ? x : 0, -8.5, 8.5);
+    this.targetX = this.x;
+    this.z = clamp(
+      this.pitch.goalZ + (Number.isFinite(distance) ? distance : 20),
+      this.pitch.goalZ + 10,
+      this.pitch.startZ
+    );
+    this.vx = 0;
+    this.vz = 0;
+    this.skill = 'NONE';
+    this.skillTimer = 0;
+    this.skillDuration = 0;
+    this.lastSkillTime = -99;
+    this.lastSkillType = 'NONE';
+    this.elapsed = 0;
+    const goalTargetX = clamp((Number.isFinite(gkX) ? gkX : 0) * 0.3, -1.8, 1.8);
+    this.facingYaw = Math.atan2(this.x - goalTargetX, Math.max(4.5, this.z - this.pitch.goalZ));
   }
 
   triggerGesture(gesture, defenderLineAI = null) {
@@ -90,6 +113,8 @@ export class AutoRunStriker {
           stunnedIds: [],
           curve: gesture.curve ?? 0,
           aimYaw: this.facingYaw,
+          aimOffset: gesture.aimOffset ?? 0,
+          shotStyle: gesture.shotStyle ?? 'ANGLE_CURL',
           originPos: { x: this.x, y: 0, z: this.z },
         };
       }
@@ -108,22 +133,24 @@ export class AutoRunStriker {
       return;
     }
 
-    let speedFactor = 1.0;
-    if (this.skill === 'MARSEILLE') {
-      speedFactor = 0.78;
-    } else if (this.skill === 'PHANTOM') {
-      speedFactor = 0.8;
-    }
-
-    const forwardSpeed = this.baseSpeed * speedFactor;
-    const minZ = this.pitch.goalZ + 2.2;
     const prevX = this.x;
     const prevZ = this.z;
 
-    this.z = Math.max(minZ, this.z - forwardSpeed * dt);
+    if (!this.shotLabStationary) {
+      let speedFactor = 1.0;
+      if (this.skill === 'MARSEILLE') {
+        speedFactor = 0.78;
+      } else if (this.skill === 'PHANTOM') {
+        speedFactor = 0.8;
+      }
 
-    if (this.z < -14 && this.skill !== 'CUT') {
-      this.targetX *= Math.exp(-0.28 * dt);
+      const forwardSpeed = this.baseSpeed * speedFactor;
+      const minZ = this.pitch.goalZ + 2.2;
+      this.z = Math.max(minZ, this.z - forwardSpeed * dt);
+
+      if (this.z < -14 && this.skill !== 'CUT') {
+        this.targetX *= Math.exp(-0.28 * dt);
+      }
     }
 
     const lateralRate = this.skill === 'CUT' ? 14.0 : 9.5;
@@ -142,8 +169,10 @@ export class AutoRunStriker {
     this.facingYaw += (desiredYaw - this.facingYaw) * (1 - Math.exp(-8.5 * dt));
 
     this.vx = (this.x - prevX) / dt;
-    this.vz = (this.z - prevZ) / dt;
-    this.runCycle += Math.abs(this.vz) * dt * 0.9;
+    this.vz = this.shotLabStationary ? 0 : (this.z - prevZ) / dt;
+    this.runCycle += this.shotLabStationary
+      ? Math.abs(this.vx) * dt * 0.8
+      : Math.abs(this.vz) * dt * 0.9;
 
     if (this.skillTimer > 0) {
       this.skillTimer = Math.max(0, this.skillTimer - dt);

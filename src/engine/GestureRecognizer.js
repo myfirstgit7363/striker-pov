@@ -3,6 +3,8 @@ const DOUBLE_CUT_WINDOW_MS = 420;
 const LEG_NOISE_PX = 6;
 const ZIGZAG_LEG_MIN_PX = 26;
 
+export const SHOT_STYLES = ['ANGLE_CURL', 'ARC_DRAW', 'HOOK_FLICK'];
+
 const TRAIL_COLORS = {
   active: '#e0f2fe',
   MARSEILLE_TURN: '#facc15', // gold
@@ -71,15 +73,39 @@ function extractHorizontalLegs(points) {
 }
 
 /**
+ * Computes the signed maximum horizontal deviation from the start -> end chord.
+ */
+function computeMaxBowX(points, start, dx, dy) {
+  const lenSq = dx * dx + dy * dy;
+  let bowX = 0;
+
+  if (lenSq > 0) {
+    for (let i = 1; i < points.length - 1; i++) {
+      const p = points[i];
+      const t = clamp(((p.x - start.x) * dx + (p.y - start.y) * dy) / lenSq, 0, 1);
+      const expectedX = start.x + dx * t;
+      const devX = p.x - expectedX;
+      if (Math.abs(devX) > Math.abs(bowX)) {
+        bowX = devX;
+      }
+    }
+  }
+
+  return bowX;
+}
+
+/**
  * Pure, DOM-free gesture classifier for STRIKER POV pointer strokes.
  * @param {Array<{x: number, y: number, t?: number}>} points
  * @param {{direction: -1 | 1, time: number} | null} [lastCut=null]
  * @param {number} [nowMs=0]
+ * @param {{shotStyle?: 'ANGLE_CURL' | 'ARC_DRAW' | 'HOOK_FLICK'}} [options={}]
  * @returns {object | null}
  */
-export function classifyStroke(points, lastCut = null, nowMs = 0) {
+export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) {
   if (!Array.isArray(points) || points.length < 2) return null;
 
+  const shotStyle = SHOT_STYLES.includes(options?.shotStyle) ? options.shotStyle : 'ANGLE_CURL';
   const start = points[0];
   const end = points[points.length - 1];
   const dx = end.x - start.x;
@@ -172,29 +198,56 @@ export function classifyStroke(points, lastCut = null, nowMs = 0) {
     }
   }
 
-  // 3. SHOOT: upward swipe with optional lateral bow/angle curl
-  if (dy <= -55 && Math.abs(dy) >= Math.abs(dx) * 0.5) {
-    const normX = clamp(dx / Math.max(100, Math.abs(dy)), -1.15, 1.15);
-    const lenSq = dx * dx + dy * dy;
-    let bowX = 0;
-
-    if (lenSq > 0) {
-      for (let i = 1; i < points.length - 1; i++) {
-        const p = points[i];
-        const t = clamp(((p.x - start.x) * dx + (p.y - start.y) * dy) / lenSq, 0, 1);
-        const expectedX = start.x + dx * t;
-        const devX = p.x - expectedX;
-        if (Math.abs(devX) > Math.abs(bowX)) {
-          bowX = devX;
-        }
-      }
+  // 3. SHOOT: upward swipe classified per active shotStyle (evaluated before horizontal CUT)
+  if (shotStyle === 'ARC_DRAW') {
+    if (dy <= -55 && Math.abs(dy) >= Math.abs(dx) * 0.45) {
+      const normX = clamp(dx / Math.max(100, Math.abs(dy)), -1.15, 1.15);
+      const rawAim = normX * 0.92;
+      const aimOffset = Math.abs(rawAim) < 0.08 ? 0 : clamp(rawAim, -1, 1);
+      const bowX = computeMaxBowX(points, start, dx, dy);
+      // '(' arc bows left (bowX < 0) -> curls right (curve > 0); ')' bows right -> curls left
+      const curve = Math.abs(bowX) < 12 ? 0 : clamp(-bowX / 48, -1, 1);
+      return {
+        type: 'SHOOT',
+        curve,
+        aimOffset,
+        shotStyle,
+      };
     }
+  } else if (shotStyle === 'HOOK_FLICK') {
+    const splitIdx = Math.max(1, Math.min(points.length - 2, Math.floor(points.length * 0.55)));
+    const mid = points[splitIdx];
+    const stemDy = mid.y - start.y;
+    const stemDx = mid.x - start.x;
+    const isHookShot =
+      dy <= -50 &&
+      (Math.abs(dy) >= Math.abs(dx) * 0.42 ||
+        (stemDy <= -35 && Math.abs(stemDy) >= Math.abs(stemDx) * 0.6));
 
+    if (isHookShot) {
+      const ang1 = Math.atan2(mid.x - start.x, Math.max(20, start.y - mid.y));
+      const ang2 = Math.atan2(end.x - mid.x, Math.max(12, mid.y - end.y));
+      const hookDelta = ang2 - ang1;
+      const curve = Math.abs(hookDelta) < 0.16 ? 0 : clamp(hookDelta / 0.65, -1, 1);
+      const aimOffset = Math.abs(ang1) < 0.1 ? 0 : clamp(ang1 / 0.65, -1, 1);
+      return {
+        type: 'SHOOT',
+        curve,
+        aimOffset,
+        shotStyle,
+      };
+    }
+  } else if (dy <= -55 && Math.abs(dy) >= Math.abs(dx) * 0.5) {
+    // Mode A: ANGLE_CURL (default)
+    const normX = clamp(dx / Math.max(100, Math.abs(dy)), -1.15, 1.15);
+    const bowX = computeMaxBowX(points, start, dx, dy);
     const rawCurve = normX * 0.85 + clamp(bowX / 70, -1, 1) * 0.45;
     const curve = Math.abs(rawCurve) < 0.16 ? 0 : clamp(rawCurve, -1, 1);
     return {
       type: 'SHOOT',
       curve,
+      aimOffset: 0,
+      shotStyle,
     };
   }
 
@@ -223,6 +276,7 @@ export class GestureRecognizer {
     };
 
     this.enabled = true;
+    this.shotStyle = SHOT_STYLES.includes(options.shotStyle) ? options.shotStyle : 'ANGLE_CURL';
     this.points = [];
     this.trails = [];
     this._lastCut = null;
@@ -328,7 +382,7 @@ export class GestureRecognizer {
     if (!this.enabled) return;
 
     const nowMs = this._nowMs();
-    const gesture = classifyStroke(stroke, this._lastCut, nowMs);
+    const gesture = classifyStroke(stroke, this._lastCut, nowMs, { shotStyle: this.shotStyle });
     this._pushTrail(stroke, getTrailColor(gesture));
 
     if (gesture) {
@@ -385,13 +439,13 @@ export class GestureRecognizer {
         break;
       case 'KeyW':
       case 'ArrowUp':
-        gesture = { type: 'SHOOT', curve: 0 };
+        gesture = { type: 'SHOOT', curve: 0, aimOffset: 0, shotStyle: this.shotStyle };
         break;
       case 'KeyQ':
-        gesture = { type: 'SHOOT', curve: -0.78 };
+        gesture = { type: 'SHOOT', curve: -0.78, aimOffset: 0, shotStyle: this.shotStyle };
         break;
       case 'KeyE':
-        gesture = { type: 'SHOOT', curve: 0.78 };
+        gesture = { type: 'SHOOT', curve: 0.78, aimOffset: 0, shotStyle: this.shotStyle };
         break;
       default:
         return;
@@ -415,6 +469,17 @@ export class GestureRecognizer {
       this._activePointerId = null;
       this._lastCut = null;
     }
+  }
+
+  setShotStyle(style) {
+    if (SHOT_STYLES.includes(style)) {
+      this.shotStyle = style;
+    }
+    return this.shotStyle;
+  }
+
+  getShotStyle() {
+    return this.shotStyle;
   }
 
   resize() {

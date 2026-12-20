@@ -1209,6 +1209,247 @@ body,
   animation: calloutPop 0.22s ease-out;
 }
 
+/* Shot Lab Entry Button on Title */
+.shot-lab-entry-btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.14), rgba(56, 189, 248, 0.08));
+  color: #e0f2fe;
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 20px rgba(8, 145, 178, 0.18);
+  touch-action: manipulation;
+}
+
+.shot-lab-entry-btn:hover {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.24), rgba(56, 189, 248, 0.16));
+  border-color: var(--cyan);
+}
+
+/* Compact Shot Lab Top Bar */
+.shot-lab-top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 14;
+  pointer-events: auto;
+  padding:
+    calc(8px + env(safe-area-inset-top))
+    calc(12px + env(safe-area-inset-right))
+    6px
+    calc(12px + env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 720px;
+  margin: 0 auto;
+  touch-action: manipulation;
+}
+
+.shot-lab-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shot-lab-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(6, 13, 28, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(34, 211, 238, 0.55);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.lab-home-btn {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-bright);
+  background: var(--glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.lab-home-btn:hover {
+  background: rgba(30, 41, 59, 0.9);
+  border-color: var(--cyan);
+}
+
+.lab-home-btn:active {
+  transform: scale(0.94);
+}
+
+.shot-lab-tele-row {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.shot-lab-telemetry {
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(6, 13, 28, 0.8);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(250, 204, 21, 0.42);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: #fef08a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+/* Compact Shot Lab Bottom Panel */
+.shot-lab-panel {
+  position: fixed;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  width: min(460px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border-radius: 18px;
+  background: rgba(6, 13, 28, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.lab-panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.lab-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  width: 100%;
+}
+
+.lab-setup-row {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lab-chip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lab-chip {
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.15;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.lab-chip:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.lab-chip:active {
+  transform: scale(0.95);
+}
+
+.lab-style-chip {
+  padding: 6px 6px;
+  font-size: 0.74rem;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.lab-chip.active {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.28), rgba(56, 189, 248, 0.22));
+  border-color: var(--cyan);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.28);
+}
+
+.lab-style-chip.active {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.34), rgba(250, 204, 21, 0.24));
+  border-color: var(--gold);
+  color: #fef08a;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.26);
+}
+
+.lab-vec-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.lab-vec-chip.active {
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.32), rgba(245, 158, 11, 0.22));
+  border-color: var(--gold);
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.28);
+}
+
+.shot-style-hint {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #a5f3fc;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Narrow Phone Portrait Polish (<= 430px, e.g. 390x844) */
 @media (max-width: 430px) {
   .hud-top {
@@ -1253,6 +1494,27 @@ body,
   .combo-mult { font-size: 0.62rem; margin-left: 3px; }
   .hearts-row { padding: 4px 6px; font-size: 0.78rem; gap: 1px; }
   .icon-btn { width: 28px; height: 28px; font-size: 0.8rem; border-radius: 8px; }
+  .lab-home-btn { height: 28px; padding: 0 9px; font-size: 0.66rem; border-radius: 8px; }
+  .shot-lab-top {
+    padding:
+      calc(8px + env(safe-area-inset-top))
+      calc(10px + env(safe-area-inset-right))
+      4px
+      calc(10px + env(safe-area-inset-left));
+    gap: 5px;
+  }
+  .shot-lab-badge { padding: 4px 9px; font-size: 0.66rem; }
+  .shot-lab-telemetry { font-size: 0.64rem; padding: 4px 10px; }
+  .shot-lab-panel {
+    width: calc(100vw - 14px);
+    padding: 7px 8px;
+    border-radius: 16px;
+    gap: 4px;
+  }
+  .lab-style-chip { padding: 5px 4px; font-size: 0.68rem; }
+  .shot-style-hint { font-size: 0.62rem; }
+  .lab-setup-row { gap: 4px; }
+  .lab-chip { padding: 4px 6px; font-size: 0.66rem; }
   .gesture-strip { font-size: 0.66rem; padding: 5px 12px; }
   .modal-card { padding: 18px 16px; border-radius: 22px; }
 }
@@ -1261,6 +1523,13 @@ body,
 @media (min-width: 768px) {
   .hud-top {
     padding: 16px 24px 8px;
+  }
+  .shot-lab-top {
+    padding: 14px 24px 8px;
+  }
+  .shot-lab-panel {
+    bottom: 16px;
+    padding: 10px 14px;
   }
   .modal-card {
     max-width: 430px;
