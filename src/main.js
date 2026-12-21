@@ -12,27 +12,28 @@ import { BallModel } from './models/BallModel.js';
 import { PlayerModel } from './models/PlayerModel.js';
 
 const PLAYER_NAME_KEY = 'striker_pov_player_name_v1';
-const SHOT_STYLE_KEY = 'striker_pov_shot_style_v1';
+const SHOT_STYLE_KEY = 'striker_pov_shot_style_v2';
+const FK_TUTORIAL_KEY = 'striker_pov_fk_tutorial_v1';
 const SHOT_STYLE_META = {
   ANGLE_CURL: {
     shortLabel: 'A 방향',
     hint: '↑ 직선 · ↗ 우측 감아차기 · ↖ 좌측 감아차기',
-    strip: '○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · ↑/↖/↗ 커브슛',
+    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · ↑/↖/↗ 커브슛',
   },
   ARC_DRAW: {
     shortLabel: 'B 궤적',
     hint: '↗ 대각 직선강슛 · ( 우측 감기 · ) 좌측 감기',
-    strip: '○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · ↗ 조준 · ( ) 감아차기',
+    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · ↗ 조준 · ( ) 감아차기',
   },
   HOOK_FLICK: {
     shortLabel: 'C 끝꺾기',
     hint: '위로 긋다 끝에서 → 우측감기 · ← 좌측감기',
-    strip: '○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · ↑→/← 끝꺾기 슛',
+    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · ↑→/← 끝꺾기 슛',
   },
   IMPACT_STRIKE: {
     shortLabel: 'D 임팩트',
     hint: '공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 슛! (가장자리=감기/칩)',
-    strip: '○ 턴 · ←→ 꺾기 · ⇄ 팬텀 · 공 스와이프(타점/세기/팔로스루)',
+    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · 공 스와이프',
   },
 };
 
@@ -163,7 +164,8 @@ function syncPhysicsActors() {
       d.z,
       0.62,
       1.85,
-      d.active && !d.beaten && d.stunTimer <= 0
+      d.active && !d.beaten && d.stunTimer <= 0,
+      d.y ?? 0
     );
   }
   const gk = defenderLineAI.getGoalkeeper();
@@ -261,6 +263,10 @@ const ui = {
   btnLabMute: document.getElementById('btn-lab-mute'),
   btnLabPhysics: document.getElementById('btn-lab-physics'),
   btnShotLabHome: document.getElementById('btn-shot-lab-home'),
+  btnFkGuide: document.getElementById('btn-fk-guide'),
+  fkTutorialModal: document.getElementById('fk-tutorial-modal'),
+  fkTutorialCanvas: document.getElementById('fk-tutorial-canvas'),
+  btnFkStart: document.getElementById('btn-fk-start'),
   shotLabPanel: document.getElementById('shot-lab-panel'),
   shotStyleHint: document.getElementById('shot-style-hint'),
   shotStyleBtns: Array.from(document.querySelectorAll('[data-shot-style]')),
@@ -326,12 +332,16 @@ const ui = {
 // ---------------------------------------------------------------------------
 // 5. Runtime State & Helpers
 // ---------------------------------------------------------------------------
-let appMode = 'MATCH'; // 'MATCH' | 'PRACTICE' | 'SHOT_LAB'
+let appMode = 'MATCH'; // 'MATCH' | 'PRACTICE' | 'SHOT_LAB' | 'FREE_KICK'
 let phase = 'TITLE'; // 'TITLE' | 'WAVE_INTRO' | 'DRIBBLE' | 'SHOT_FLIGHT' | 'RESOLUTION' | 'GAME_OVER'
 let phaseTimer = 0;
 let elapsedTime = 0;
 let currentWave = 1;
 let currentSpecialWave = null;
+let isFreeKickRound = false;
+let freeKickNextWave = 2;
+let fkTutorialOpen = false;
+let fkTutorialAnimTime = 0;
 let defendersAheadAtShot = 0;
 let shotCurve = 0;
 let pendingResolution = null;
@@ -353,6 +363,61 @@ let labConfig = {
   defenderMode: 'SWAY',
 };
 let lastShotTelemetry = null;
+
+function isFkActive() {
+  return (
+    isFreeKickRound ||
+    appMode === 'FREE_KICK' ||
+    (appMode === 'SHOT_LAB' && labConfig.defenderMode === 'FREE_KICK')
+  );
+}
+
+function hasSeenFkTutorial() {
+  try {
+    return window.localStorage?.getItem(FK_TUTORIAL_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markFkTutorialSeen() {
+  try {
+    window.localStorage?.setItem(FK_TUTORIAL_KEY, '1');
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+function syncFkGuideButton() {
+  if (!ui.btnFkGuide) return;
+  const visible = isFkActive() && phase !== 'TITLE' && phase !== 'GAME_OVER';
+  ui.btnFkGuide.classList.toggle('hidden', !visible);
+  ui.btnFkGuide.classList.toggle('shot-lab-pos', appMode === 'SHOT_LAB');
+}
+
+function openFkTutorial() {
+  if (!ui.fkTutorialModal) return;
+  fkTutorialOpen = true;
+  fkTutorialAnimTime = 0;
+  ui.fkTutorialModal.classList.remove('hidden');
+  gesture.setEnabled(false);
+  drawFkTutorialCanvas(0);
+}
+
+function closeFkTutorial() {
+  markFkTutorialSeen();
+  fkTutorialOpen = false;
+  if (ui.fkTutorialModal) {
+    ui.fkTutorialModal.classList.add('hidden');
+  }
+  gesture.setEnabled(!labOpen && phase === 'DRIBBLE');
+}
+
+function maybeOpenFkTutorial() {
+  if (!hasSeenFkTutorial()) {
+    openFkTutorial();
+  }
+}
 
 function loadSavedShotStyle() {
   try {
@@ -477,6 +542,237 @@ const IMPACT_GRADE_COLORS = {
   WHIFF: '#fb7185',
 };
 
+function buildSynthesizedImpact(curve = 0, aimOffset = 0) {
+  const safeCurve = Math.max(-1.25, Math.min(1.25, Number.isFinite(curve) ? curve : 0));
+  const safeAim = Math.max(-1.15, Math.min(1.15, Number.isFinite(aimOffset) ? aimOffset : 0));
+  const u = Math.max(-0.75, Math.min(0.75, -safeCurve * 0.55));
+  const v = 0;
+  const swingPoints = [];
+  for (let i = 0; i < 14; i += 1) {
+    const t = i / 13;
+    const s = t - 0.5;
+    const x = u + safeAim * s * 0.7 + safeCurve * (s * 0.42 + s * s * 0.65);
+    const y = 1.1 - t * 2.2;
+    swingPoints.push({ x, y });
+  }
+  return {
+    contactGrade: 'PURE',
+    impact: {
+      u,
+      v,
+      radial: Math.abs(u),
+      quality: 94,
+      holdMs: 0,
+      impactSpeedPxS: 1100,
+      midDwellMs: 0,
+      followThrough: 0.9,
+      loftDeg: 11,
+      spinRpm: Math.round(safeCurve * 1650),
+      speedKmh: 99,
+      swingPoints,
+      impactSampleIdx: 6,
+    },
+  };
+}
+
+function drawFkTutorialCanvas(timeSec = 0) {
+  const canvas = ui.fkTutorialCanvas;
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w * 0.5;
+  const cy = h * 0.49;
+  const r = 45;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Outer pitch glow halo
+  const halo = ctx.createRadialGradient(cx, cy, r * 0.5, cx, cy, r * 1.9);
+  halo.addColorStop(0, 'rgba(34, 211, 238, 0.14)');
+  halo.addColorStop(1, 'rgba(4, 9, 20, 0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soccer ball sphere
+  const sphereGrad = ctx.createRadialGradient(cx - 12, cy - 14, 5, cx, cy, r);
+  sphereGrad.addColorStop(0, '#334155');
+  sphereGrad.addColorStop(0.62, '#1e293b');
+  sphereGrad.addColorStop(1, '#090f1d');
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = sphereGrad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.42)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Clip seams
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
+  ctx.clip();
+
+  const pentR = r * 0.36;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+    const px = cx + Math.cos(a) * pentR;
+    const py = cy + Math.sin(a) * pentR;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.1)';
+  ctx.fill();
+  ctx.stroke();
+
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * pentR, cy + Math.sin(a) * pentR);
+    ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 4 labeled zones on the ball
+  const zones = [
+    { x: cx, y: cy, rad: 12, color: '#fde047' }, // Center (Yellow)
+    { x: cx + r * 0.64, y: cy, rad: 10, color: '#22d3ee' }, // Right edge (Cyan)
+    { x: cx - r * 0.64, y: cy, rad: 10, color: '#fb923c' }, // Left edge (Orange)
+    { x: cx, y: cy + r * 0.66, rad: 10, color: '#34d399' }, // Bottom edge (Emerald)
+  ];
+
+  for (const z of zones) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, z.rad, 0, Math.PI * 2);
+    ctx.fillStyle = z.color;
+    ctx.globalAlpha = 0.28;
+    ctx.fill();
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = z.color;
+    ctx.shadowColor = z.color;
+    ctx.shadowBlur = 10;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Pointer callout lines & crisp labels
+  ctx.save();
+  ctx.font = '800 10px Pretendard, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Top: 중앙(노랑) 정타 드라이브
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 12);
+  ctx.lineTo(cx, 25);
+  ctx.stroke();
+  ctx.fillStyle = '#fde047';
+  ctx.fillText('중앙(노랑) 정타 드라이브', cx, 14);
+
+  // Right: 우측면(시안) ↺ 왼쪽 감아차기
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+  ctx.beginPath();
+  ctx.moveTo(cx + r * 0.64 + 10, cy);
+  ctx.lineTo(cx + r + 14, cy);
+  ctx.stroke();
+  ctx.fillStyle = '#22d3ee';
+  ctx.fillText('우측면(시안)', w - 34, cy - 8);
+  ctx.fillStyle = '#cffafe';
+  ctx.fillText('↺ 왼쪽 감아차기', w - 36, cy + 7);
+
+  // Left: 좌측면(주황) ↻ 오른쪽 감아차기
+  ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.64 - 10, cy);
+  ctx.lineTo(cx - r - 14, cy);
+  ctx.stroke();
+  ctx.fillStyle = '#fb923c';
+  ctx.fillText('좌측면(주황)', 34, cy - 8);
+  ctx.fillStyle = '#ffedd5';
+  ctx.fillText('↻ 오른쪽 감아차기', 36, cy + 7);
+
+  // Bottom: 아랫면(에메랄드) ⬆ 칩슛
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + r * 0.66 + 10);
+  ctx.lineTo(cx, h - 22);
+  ctx.stroke();
+  ctx.fillStyle = '#34d399';
+  ctx.fillText('아랫면(에메랄드) ⬆ 칩슛', cx, h - 12);
+  ctx.restore();
+
+  // Animated sample curved swipe arrow sweeping through right-side cyan zone -> left curl
+  const p = (timeSec * 0.75) % 1;
+  const p0 = { x: cx + 38, y: cy + 54 };
+  const p1 = { x: cx + 34, y: cy - 2 };
+  const p2 = { x: cx + 4, y: cy - 58 };
+
+  const evalQuad = (t) => {
+    const u = 1 - t;
+    return {
+      x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
+      y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
+    };
+  };
+
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.38)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(p0.x, p0.y);
+  ctx.quadraticCurveTo(p1.x, p1.y, p2.x, p2.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const drawEnd = Math.max(0.08, p);
+  ctx.strokeStyle = '#22d3ee';
+  ctx.shadowColor = '#22d3ee';
+  ctx.shadowBlur = 10;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  const steps = 16;
+  for (let i = 0; i <= steps; i++) {
+    const pt = evalQuad((drawEnd * i) / steps);
+    if (i === 0) ctx.moveTo(pt.x, pt.y);
+    else ctx.lineTo(pt.x, pt.y);
+  }
+  ctx.stroke();
+
+  const head = evalQuad(drawEnd);
+  const prev = evalQuad(Math.max(0, drawEnd - 0.06));
+  const ang = Math.atan2(head.y - prev.y, head.x - prev.x);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(head.x, head.y);
+  ctx.lineTo(head.x - Math.cos(ang - 0.52) * 7, head.y - Math.sin(ang - 0.52) * 7);
+  ctx.lineTo(head.x - Math.cos(ang + 0.52) * 7, head.y - Math.sin(ang + 0.52) * 7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+}
+
 function renderImpactAnalyzer(res) {
   const imp = res?.impact;
   if (!imp || !ui.impactCard || !ui.impactCanvas) return;
@@ -505,9 +801,10 @@ function renderImpactAnalyzer(res) {
   if (!ctx) return;
 
   const size = ui.impactCanvas.width;
+  const hasSpinArrow = Math.abs(spinVal) >= 80;
   const cx = size * 0.5;
-  const cy = size * 0.5;
-  const ballR = 37;
+  const cy = hasSpinArrow ? size * 0.535 : size * 0.5;
+  const ballR = hasSpinArrow ? 34 : 37;
 
   ctx.clearRect(0, 0, size, size);
 
@@ -661,6 +958,54 @@ function renderImpactAnalyzer(res) {
   ctx.fill();
   ctx.restore();
 
+  // Curved spin arrow (↺ left curl / ↻ right curl) + RPM text when spin is meaningful
+  if (hasSpinArrow) {
+    const isLeftCurl = spinVal < 0;
+    const spinColor = isLeftCurl ? '#22d3ee' : '#fb923c';
+    const arcR = ballR + 6;
+    const aLeft = -Math.PI * 0.78;
+    const aRight = -Math.PI * 0.22;
+
+    ctx.save();
+    ctx.strokeStyle = spinColor;
+    ctx.fillStyle = spinColor;
+    ctx.shadowColor = spinColor;
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
+
+    ctx.beginPath();
+    if (isLeftCurl) {
+      // Counter-clockwise sweep from right to left (↺)
+      ctx.arc(cx, cy, arcR, aRight, aLeft, true);
+    } else {
+      // Clockwise sweep from left to right (↻)
+      ctx.arc(cx, cy, arcR, aLeft, aRight, false);
+    }
+    ctx.stroke();
+
+    // Arrowhead at the leading tip of the spin arc
+    const tipAngle = isLeftCurl ? aLeft : aRight;
+    const tangent = tipAngle + (isLeftCurl ? -Math.PI * 0.5 : Math.PI * 0.5);
+    const tipX = cx + Math.cos(tipAngle) * arcR;
+    const tipY = cy + Math.sin(tipAngle) * arcR;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tipX - Math.cos(tangent - 0.55) * 5.8, tipY - Math.sin(tangent - 0.55) * 5.8);
+    ctx.lineTo(tipX - Math.cos(tangent + 0.55) * 5.8, tipY - Math.sin(tangent + 0.55) * 5.8);
+    ctx.closePath();
+    ctx.fill();
+
+    // RPM label along top margin
+    ctx.shadowBlur = 0;
+    ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const glyph = isLeftCurl ? '↺' : '↻';
+    ctx.fillText(`${glyph} ${Math.abs(spinVal)}rpm`, cx, 9.5);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -759,7 +1104,9 @@ function updateHUD(telemetry) {
   const snap = score.getSnapshot();
   ui.scoreValue.textContent = snap.score.toLocaleString();
 
-  if (appMode === 'PRACTICE') {
+  if (appMode === 'FREE_KICK') {
+    ui.beatTarget.classList.add('hidden');
+  } else if (appMode === 'PRACTICE') {
     ui.beatTarget.classList.remove('hidden', 'leading');
     ui.beatTarget.textContent = '♾️ PRACTICE';
   } else {
@@ -783,7 +1130,7 @@ function updateHUD(telemetry) {
   }
 
   // Combo & Zone x2 pill
-  if (snap.comboCount > 0 || snap.inZone) {
+  if (appMode !== 'FREE_KICK' && (snap.comboCount > 0 || snap.inZone)) {
     ui.comboPill.classList.remove('hidden');
     ui.comboValue.textContent = String(snap.comboCount);
     ui.comboMult.textContent = snap.inZone
@@ -795,10 +1142,19 @@ function updateHUD(telemetry) {
     ui.comboPill.classList.remove('zone');
   }
 
-  ui.zoneVignette.classList.toggle('active', snap.inZone && phase !== 'TITLE' && phase !== 'GAME_OVER');
+  ui.zoneVignette.classList.toggle(
+    'active',
+    appMode !== 'FREE_KICK' && snap.inZone && phase !== 'TITLE' && phase !== 'GAME_OVER'
+  );
 
   // Telemetry row: Wave, DEF Ahead, Distance
-  if (currentSpecialWave === 'GOLDEN') {
+  if (appMode === 'FREE_KICK') {
+    ui.waveBadge.className = 'tele-chip tele-wave freekick';
+    ui.waveBadge.textContent = '⚽ FREE KICK';
+  } else if (isFreeKickRound) {
+    ui.waveBadge.className = 'tele-chip tele-wave freekick';
+    ui.waveBadge.textContent = '⚽ FK BONUS';
+  } else if (currentSpecialWave === 'GOLDEN') {
     ui.waveBadge.className = 'tele-chip tele-wave golden';
     ui.waveBadge.textContent = `★ GOLDEN W${currentWave}`;
   } else if (currentSpecialWave === 'WALL') {
@@ -819,12 +1175,17 @@ function updateHUD(telemetry) {
   }
   ui.goalDist.textContent = `${Math.round(telemetry.distanceToGoal)}m`;
 
-  if (appMode === 'PRACTICE') {
-    if (!ui.heartsRow.querySelector('.infinity-badge')) {
-      renderInfinityHearts();
+  if (appMode === 'FREE_KICK') {
+    ui.heartsRow.classList.add('hidden');
+  } else {
+    ui.heartsRow.classList.remove('hidden');
+    if (appMode === 'PRACTICE') {
+      if (!ui.heartsRow.querySelector('.infinity-badge')) {
+        renderInfinityHearts();
+      }
+    } else if (snap.hearts !== prevHearts) {
+      renderHearts(snap.hearts, snap.maxHearts, true);
     }
-  } else if (snap.hearts !== prevHearts) {
-    renderHearts(snap.hearts, snap.maxHearts, true);
   }
 }
 
@@ -832,6 +1193,7 @@ function updateHUD(telemetry) {
 // 6. Wave Lifecycle, Gestures & Event Handling
 // ---------------------------------------------------------------------------
 function startWave(waveNum) {
+  isFreeKickRound = false;
   slowMoTimer = 0;
   resolutionTimeScaleTimer = 0;
   loop.timeScale = 1.0;
@@ -842,6 +1204,12 @@ function startWave(waveNum) {
 
   hideResolutionCard();
   hideSkillToast();
+
+  gesture.setShotStyle(shotStyle);
+  const styleMeta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
+  if (ui.gestureStrip) {
+    ui.gestureStrip.textContent = styleMeta.strip;
+  }
 
   const spawned = defenderLineAI.spawnWave(waveNum);
   currentWave = waveNum;
@@ -868,8 +1236,131 @@ function startWave(waveNum) {
 
   ui.hudTop.classList.remove('hidden');
   ui.gestureStrip.classList.remove('hidden');
+  syncFkGuideButton();
   showWaveBanner(waveNum, currentSpecialWave, spawned.defenders.length);
   sound.playWhistle('kickoff');
+}
+
+function setupFreeKickScene({
+  strikerX = -2.5,
+  distance = 21,
+  wallCount = 3,
+  bannerKicker = '⚡ BONUS ROUND',
+  bannerTitle = 'FREE KICK BONUS!',
+  introDuration = 0.85,
+} = {}) {
+  slowMoTimer = 0;
+  resolutionTimeScaleTimer = 0;
+  loop.timeScale = 1.0;
+  pendingResolution = null;
+  defendersAheadAtShot = 0;
+  shotCurve = 0;
+  goalLineRushTimer = 0;
+  lastShotTelemetry = null;
+
+  hideResolutionCard();
+  hideSkillToast();
+  hideImpactCard();
+
+  currentSpecialWave = null;
+  stadium.setSpecialWave(null);
+  stadium.setZoneMode(appMode !== 'FREE_KICK' && score.inZone);
+
+  const spawned = defenderLineAI.spawnFreeKick({ strikerX, distance, wallCount });
+  striker.setupFreeKickSpot({
+    x: strikerX,
+    distance,
+    gkX: spawned.goalkeeper.x,
+  });
+
+  physics.resetRun(spawned.defenders);
+  const fkBall = striker.getBallDribbleTarget();
+  physics.ballBody.position.set(fkBall.x, PITCH.ballRadius, fkBall.z);
+  physics.ballBody.velocity.set(0, 0, 0);
+  physics.ballBody.angularVelocity.set(0, 0, 0);
+  physics.ballBody.updateAABB();
+
+  rebuildActorModels(spawned.defenders, spawned.goalkeeper);
+  syncPhysicsActors();
+  ballModel.clearTrail();
+  rig.reset();
+
+  // Force IMPACT_STRIKE (D) during Free Kick without clobbering user's normal wave style
+  gesture.setShotStyle('IMPACT_STRIKE');
+  if (ui.gestureStrip) {
+    ui.gestureStrip.textContent = '공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 프리킥!';
+  }
+
+  const tel = defenderLineAI.getLaneTelemetry(striker.x, striker.z);
+  stadium.setOpenAngles(tel.openAngles);
+  updateHUD(tel);
+
+  phase = 'WAVE_INTRO';
+  phaseTimer = introDuration;
+  gesture.setEnabled(false);
+
+  ui.hudTop.classList.remove('hidden');
+  ui.gestureStrip.classList.remove('hidden');
+  ui.waveBanner.className = 'wave-banner freekick';
+  ui.waveBannerKicker.textContent = bannerKicker;
+  ui.waveBannerTitle.textContent = bannerTitle;
+
+  syncFkGuideButton();
+  sound.playWhistle('kickoff');
+  maybeOpenFkTutorial();
+}
+
+function startFreeKickBonus(nextWave) {
+  isFreeKickRound = true;
+  freeKickNextWave = nextWave;
+  setupFreeKickScene({
+    strikerX: -2.5,
+    distance: 21,
+    wallCount: 3,
+    bannerKicker: '⚡ BONUS ROUND',
+    bannerTitle: 'FREE KICK BONUS!',
+    introDuration: 0.9,
+  });
+}
+
+function setupNextFreeKickPracticeSpot() {
+  isFreeKickRound = false;
+  const rx = Math.round((-6 + Math.random() * 12) * 10) / 10;
+  const rDist = Math.round((18 + Math.random() * 7) * 10) / 10;
+  const wallCount = rDist >= 22 ? 4 : 3;
+  setupFreeKickScene({
+    strikerX: rx,
+    distance: rDist,
+    wallCount,
+    bannerKicker: '⚽ FREE KICK PRACTICE',
+    bannerTitle: `${Math.round(rDist)}M · WALL ${wallCount}`,
+    introDuration: 0.55,
+  });
+}
+
+function startFreeKickMode() {
+  sound.unlock();
+  appMode = 'FREE_KICK';
+  isFreeKickRound = false;
+  setLabOpen(false);
+  hideImpactCard();
+
+  ui.overlayTitle.classList.add('hidden');
+  ui.overlayGameOver.classList.add('hidden');
+  ui.shotLabTop.classList.add('hidden');
+  ui.shotLabPanel.classList.add('hidden');
+  ui.recordToast.classList.add('hidden');
+
+  ui.hudTop.classList.remove('hidden');
+  ui.gestureStrip.classList.remove('hidden');
+  ui.btnHudHome.classList.remove('hidden');
+  ui.btnWavePrev.classList.add('hidden');
+  ui.btnWaveNext.classList.add('hidden');
+
+  score.startNewGame(getActivePlayerName());
+  prevHearts = score.maxHearts;
+  lastGameOverResult = null;
+  setupNextFreeKickPracticeSpot();
 }
 
 function applyShotStyle(style, { announce = false } = {}) {
@@ -912,6 +1403,7 @@ function syncShotLabChips() {
 }
 
 function resetShotLabSpot() {
+  isFreeKickRound = false;
   slowMoTimer = 0;
   resolutionTimeScaleTimer = 0;
   loop.timeScale = 1.0;
@@ -928,16 +1420,31 @@ function resetShotLabSpot() {
   stadium.setSpecialWave(null);
   stadium.setZoneMode(false);
 
-  const spawned = defenderLineAI.spawnShotLab({
-    strikerX: labConfig.x,
-    distance: labConfig.distance,
-    defenderMode: labConfig.defenderMode,
-  });
-  striker.setupShotLabSpot({
-    x: labConfig.x,
-    distance: labConfig.distance,
-    gkX: defenderLineAI.getGoalkeeper().x,
-  });
+  const isLabFk = labConfig.defenderMode === 'FREE_KICK';
+  const spawned = isLabFk
+    ? defenderLineAI.spawnFreeKick({
+        strikerX: labConfig.x,
+        distance: labConfig.distance,
+        wallCount: 3,
+      })
+    : defenderLineAI.spawnShotLab({
+        strikerX: labConfig.x,
+        distance: labConfig.distance,
+        defenderMode: labConfig.defenderMode,
+      });
+  if (isLabFk) {
+    striker.setupFreeKickSpot({
+      x: labConfig.x,
+      distance: labConfig.distance,
+      gkX: spawned.goalkeeper.x,
+    });
+  } else {
+    striker.setupShotLabSpot({
+      x: labConfig.x,
+      distance: labConfig.distance,
+      gkX: defenderLineAI.getGoalkeeper().x,
+    });
+  }
   physics.resetRun(spawned.defenders);
 
   // Place ball directly at striker's dribble spot instead of startZ
@@ -956,14 +1463,18 @@ function resetShotLabSpot() {
   stadium.setOpenAngles(tel.openAngles);
 
   phase = 'DRIBBLE';
-  gesture.setEnabled(!labOpen);
+  gesture.setEnabled(!labOpen && !fkTutorialOpen);
+  syncFkGuideButton();
   const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
-  ui.shotLabTelemetry.textContent = `${meta.shortLabel} · SWIPE TO SHOOT`;
+  ui.shotLabTelemetry.textContent = isLabFk
+    ? `${meta.shortLabel} · ⚽ FREE KICK · SWIPE TO SHOOT`
+    : `${meta.shortLabel} · SWIPE TO SHOOT`;
 }
 
 function startShotLab() {
   sound.unlock();
   appMode = 'SHOT_LAB';
+  isFreeKickRound = false;
   setLabOpen(false);
   hideImpactCard();
 
@@ -980,11 +1491,15 @@ function startShotLab() {
   applyShotStyle(shotStyle);
   syncShotLabChips();
   resetShotLabSpot();
+  if (labConfig.defenderMode === 'FREE_KICK') {
+    maybeOpenFkTutorial();
+  }
 }
 
 function startPracticeMode(startWaveNum = 1) {
   sound.unlock();
   appMode = 'PRACTICE';
+  isFreeKickRound = false;
   setLabOpen(false);
   hideImpactCard();
 
@@ -999,6 +1514,7 @@ function startPracticeMode(startWaveNum = 1) {
   ui.btnHudHome.classList.remove('hidden');
   ui.btnWavePrev.classList.remove('hidden');
   ui.btnWaveNext.classList.remove('hidden');
+  ui.heartsRow.classList.remove('hidden');
 
   applyShotStyle(shotStyle);
   score.startNewGame(getActivePlayerName());
@@ -1011,6 +1527,7 @@ function startPracticeMode(startWaveNum = 1) {
 function startNewRun() {
   sound.unlock();
   appMode = 'MATCH';
+  isFreeKickRound = false;
   setLabOpen(false);
   hideImpactCard();
 
@@ -1027,6 +1544,7 @@ function startNewRun() {
   ui.btnHudHome.classList.add('hidden');
   ui.btnWavePrev.classList.add('hidden');
   ui.btnWaveNext.classList.add('hidden');
+  ui.heartsRow.classList.remove('hidden');
 
   applyShotStyle(shotStyle);
   const snap = score.startNewGame(name);
@@ -1038,8 +1556,11 @@ function startNewRun() {
 
 function returnToTitle() {
   appMode = 'MATCH';
+  isFreeKickRound = false;
   phase = 'TITLE';
   setLabOpen(false);
+  fkTutorialOpen = false;
+  ui.fkTutorialModal?.classList.add('hidden');
   hideImpactCard();
   loop.timeScale = 1.0;
   slowMoTimer = 0;
@@ -1056,11 +1577,13 @@ function returnToTitle() {
   ui.btnHudHome.classList.add('hidden');
   ui.btnWavePrev.classList.add('hidden');
   ui.btnWaveNext.classList.add('hidden');
+  ui.heartsRow.classList.remove('hidden');
   ui.shotLabTop.classList.add('hidden');
   ui.shotLabPanel.classList.add('hidden');
   ui.gestureStrip.classList.add('hidden');
   ui.overlayGameOver.classList.add('hidden');
   ui.overlayTitle.classList.remove('hidden');
+  syncFkGuideButton();
 
   // Populate live pitch preview behind Title overlay
   const spawned = defenderLineAI.spawnWave(1);
@@ -1081,6 +1604,7 @@ function returnToTitle() {
 function enterGameOver() {
   const result = score.finalizeGame();
   lastGameOverResult = result;
+  isFreeKickRound = false;
   phase = 'GAME_OVER';
   loop.timeScale = 1.0;
   slowMoTimer = 0;
@@ -1090,6 +1614,7 @@ function enterGameOver() {
   hideWaveBanner();
   hideResolutionCard();
   hideSkillToast();
+  syncFkGuideButton();
   ui.zoneVignette.classList.remove('active');
   ui.gestureStrip.classList.add('hidden');
   ui.overlayGameOver.classList.remove('hidden');
@@ -1109,7 +1634,8 @@ function enterGameOver() {
 
 function handleGesture(g) {
   sound.unlock();
-  if (phase !== 'DRIBBLE' || labOpen) return;
+  if (phase !== 'DRIBBLE' || labOpen || fkTutorialOpen) return;
+  if (isFkActive() && g.type !== 'SHOOT') return;
 
   const res = striker.triggerGesture(g, defenderLineAI);
   if (!res.accepted) return;
@@ -1118,7 +1644,11 @@ function handleGesture(g) {
     sound.playWhoosh('CUT');
     sound.haptic(16);
     rig.triggerFovPunch(3.5);
-    showSkillToast('CUT!', 'emerald', 0.65);
+    if (res.isHeavyTouch) {
+      showSkillToast('HEAVY TOUCH! 볼터치가 길었어요!', 'amber', 0.9);
+    } else {
+      showSkillToast('TOUCH!', 'emerald', 0.65);
+    }
   } else if (g.type === 'MARSEILLE_TURN') {
     sound.playWhoosh('MARSEILLE');
     sound.haptic([18, 22, 20]);
@@ -1139,7 +1669,7 @@ function handleGesture(g) {
     defendersAheadAtShot = tel.defendersAhead;
     shotCurve = Math.max(-1.25, Math.min(1.25, res.curve ?? 0));
     const aimOffset = res.aimOffset ?? 0;
-    const fever = appMode !== 'SHOT_LAB' && score.inZone;
+    const fever = appMode !== 'SHOT_LAB' && appMode !== 'FREE_KICK' && score.inZone;
     const activeStyle = res.shotStyle || shotStyle;
     const styleShort = (SHOT_STYLE_META[activeStyle] || SHOT_STYLE_META.IMPACT_STRIKE).shortLabel;
     const aimDeg = Math.round(aimOffset * (0.23 * 180 / Math.PI));
@@ -1228,6 +1758,8 @@ function handleGesture(g) {
         aimOffset
       );
 
+      renderImpactAnalyzer(buildSynthesizedImpact(shotCurve, aimOffset));
+
       lastShotTelemetry = {
         styleShort,
         curveText,
@@ -1276,6 +1808,16 @@ function handleDodgeEvent(ev) {
     rig.triggerFovPunch(10);
     flashScreen('zone');
     showSkillToast('⚡ ZONE MODE x2!', 'gold', 1.15);
+  } else if (ev.slideDodged) {
+    if (ev.perfectTiming) {
+      slowMoTimer = 0.16;
+      loop.timeScale = 0.35;
+      rig.triggerFovPunch(8);
+      sound.haptic([20, 18, 28]);
+    } else {
+      sound.haptic(20);
+    }
+    showSkillToast('SLIDE DODGED!', 'gold', 0.9);
   } else if (ev.perfectTiming) {
     slowMoTimer = 0.16;
     loop.timeScale = 0.35;
@@ -1291,7 +1833,7 @@ function handleDodgeEvent(ev) {
     showSkillToast(`CLOSE SHAVE! +${dodgeRes.points}`, 'emerald', 0.78);
   }
 
-  if (dodgeRes.beatRecordNow && appMode !== 'PRACTICE') {
+  if (dodgeRes.beatRecordNow && appMode !== 'PRACTICE' && appMode !== 'FREE_KICK') {
     showRecordBanner(1.65);
   }
 }
@@ -1342,9 +1884,19 @@ function handleMiss(reason, detail = {}) {
     resultTag = 'SAVED';
   } else if (reason === 'tackled') {
     sound.playTackle();
-    kicker = 'DISPOSSESSED';
-    title = 'TACKLED!';
-    sub = '타이밍을 놓쳤어요';
+    if (detail?.reason === 'slide_tackle') {
+      kicker = 'SLIDE TACKLE';
+      title = 'SLIDE TACKLED!';
+      sub = '슬라이딩 태클에 걸렸어요';
+    } else if (detail?.reason === 'heavy_touch') {
+      kicker = 'HEAVY TOUCH';
+      title = '볼이 길었어요! 뺏김';
+      sub = '짧은 볼터치로 돌파하세요';
+    } else {
+      kicker = 'DISPOSSESSED';
+      title = 'TACKLED!';
+      sub = '타이밍을 놓쳤어요';
+    }
     shake = 0.42;
     resultTag = 'TACKLED';
   } else if (reason === 'whiff') {
@@ -1393,6 +1945,34 @@ function handleMiss(reason, detail = {}) {
     phase = 'RESOLUTION';
     phaseTimer = 1.15;
     pendingResolution = { kind: 'RESET_SHOT_LAB' };
+    return;
+  }
+
+  if (appMode === 'FREE_KICK') {
+    showResolutionCard({
+      variant,
+      kicker: `FREE KICK · ${resultTag}`,
+      title,
+      sub,
+      chips: [{ label: 'NEXT SPOT', tone: 'cyan' }],
+    });
+    phase = 'RESOLUTION';
+    phaseTimer = 1.15;
+    pendingResolution = { kind: 'NEXT_FREE_KICK' };
+    return;
+  }
+
+  if (isFreeKickRound) {
+    showResolutionCard({
+      variant,
+      kicker: `FREE KICK BONUS · ${resultTag}`,
+      title,
+      sub,
+      chips: [{ label: 'NO ♥ LOST · NEXT WAVE', tone: 'cyan' }],
+    });
+    phase = 'RESOLUTION';
+    phaseTimer = 1.25;
+    pendingResolution = { kind: 'NEXT_WAVE', wave: freeKickNextWave };
     return;
   }
 
@@ -1476,6 +2056,128 @@ function handleGoalEvent(meta) {
     return;
   }
 
+  if (appMode === 'FREE_KICK') {
+    const fkRes = score.recordFreeKickGoal({
+      distance: meta.distance,
+      curve: meta.curve,
+      topCorner: meta.topCorner,
+      postAndIn: meta.postAndIn,
+      contactGrade: meta.contactGrade || 'CLEAN',
+    });
+    score.hearts = score.maxHearts;
+
+    sound.playGoalCheer();
+    sound.haptic([40, 20, 50, 20, 85]);
+    rig.addShake(0.42);
+    flashScreen('goal');
+    spawnGoalConfetti(meta.impactX, meta.impactY, true);
+
+    const distRounded = Math.round(meta.distance);
+    const chips = [
+      { label: `${distRounded}M`, tone: 'emerald' },
+      ...(Math.abs(meta.curve || 0) > 0.2 ? [{ label: 'CURVE', tone: 'amber' }] : []),
+      ...(meta.topCorner ? [{ label: 'TOP CORNER!', tone: 'gold' }] : []),
+      ...(meta.postAndIn ? [{ label: 'POST & IN!', tone: 'gold' }] : []),
+      { label: 'NEXT SPOT', tone: 'cyan' },
+    ];
+    const headline = meta.postAndIn
+      ? 'POST & IN!'
+      : meta.topCorner
+        ? 'TOP BINS!'
+        : 'FREE KICK GOAL!!';
+
+    hideSkillToast();
+    showResolutionCard({
+      variant: 'goal',
+      kicker: 'FREE KICK · GOAL',
+      title: headline,
+      points: fkRes.points,
+      chips,
+    });
+
+    phase = 'RESOLUTION';
+    phaseTimer = 1.45;
+    resolutionTimeScaleTimer = 0.4;
+    loop.timeScale = 0.5;
+    pendingResolution = { kind: 'NEXT_FREE_KICK' };
+    return;
+  }
+
+  if (isFreeKickRound) {
+    const isPractice = appMode === 'PRACTICE';
+    const fkRes = isPractice
+      ? null
+      : score.recordFreeKickGoal({
+          distance: meta.distance,
+          curve: meta.curve,
+          topCorner: meta.topCorner,
+          postAndIn: meta.postAndIn,
+          contactGrade: meta.contactGrade || 'CLEAN',
+        });
+
+    sound.playGoalCheer();
+    sound.haptic([40, 20, 50, 20, 85]);
+    rig.addShake(0.42);
+    flashScreen('goal');
+    spawnGoalConfetti(meta.impactX, meta.impactY, true);
+
+    const distRounded = Math.round(meta.distance);
+    const chips = [];
+    if (fkRes) {
+      for (const item of fkRes.breakdown) {
+        if (item.label === 'FREE_KICK_BASE') {
+          chips.push({ label: `FK +${item.points}`, tone: 'emerald' });
+        } else if (item.label === 'CURVE_GOAL') {
+          chips.push({ label: `CURVE +${item.points}`, tone: 'amber' });
+        } else if (item.label === 'TOP_CORNER') {
+          chips.push({ label: `TOP CORNER! +${item.points}`, tone: 'gold' });
+        } else if (item.label === 'POST_AND_IN') {
+          chips.push({ label: `POST & IN! +${item.points}`, tone: 'gold' });
+        } else if (item.label === 'PURE_STRIKE') {
+          chips.push({ label: `PURE +${item.points}`, tone: 'gold' });
+        } else if (item.label === 'LONG_RANGE') {
+          chips.push({ label: `${distRounded}M SNIPE! +${item.points}`, tone: 'gold' });
+        }
+      }
+      if (fkRes.healedHeart) {
+        chips.push({ label: '+1 HEART!', tone: 'gold' });
+      }
+      if (fkRes.beatRecordNow) {
+        chips.push({ label: 'NEW #1 RECORD!', tone: 'gold' });
+        showRecordBanner(1.8);
+      }
+    } else {
+      chips.push({ label: `${distRounded}M FREE KICK`, tone: 'emerald' });
+      if (Math.abs(meta.curve || 0) > 0.2) chips.push({ label: 'CURVE!', tone: 'amber' });
+      if (meta.topCorner) chips.push({ label: 'TOP CORNER!', tone: 'gold' });
+    }
+
+    const headline = meta.postAndIn
+      ? 'POST & IN!'
+      : meta.topCorner
+        ? 'TOP BINS!'
+        : 'FREE KICK GOAL!!';
+
+    hideSkillToast();
+    showResolutionCard({
+      variant: 'goal',
+      kicker: isPractice ? 'PRACTICE · FREE KICK CLEAR' : 'FREE KICK BONUS CLEAR',
+      title: headline,
+      points: fkRes ? fkRes.points : null,
+      chips,
+    });
+
+    phase = 'RESOLUTION';
+    phaseTimer = 1.65;
+    resolutionTimeScaleTimer = 0.45;
+    loop.timeScale = 0.48;
+    pendingResolution = {
+      kind: 'NEXT_WAVE',
+      wave: freeKickNextWave,
+    };
+    return;
+  }
+
   const goalRes = score.recordGoal({
     distance: meta.distance,
     defendersAheadAtShot,
@@ -1550,10 +2252,11 @@ function handleGoalEvent(meta) {
   phaseTimer = 1.65;
   resolutionTimeScaleTimer = 0.45;
   loop.timeScale = 0.48;
-  pendingResolution = {
-    kind: 'NEXT_WAVE',
-    wave: isPractice ? currentWave + 1 : goalRes.wave,
-  };
+  const nextWave = isPractice ? currentWave + 1 : goalRes.wave;
+  pendingResolution =
+    currentWave % 2 === 0
+      ? { kind: 'FREE_KICK_BONUS', nextWave }
+      : { kind: 'NEXT_WAVE', wave: nextWave };
 }
 
 function handlePhysicsEvents(events) {
@@ -1586,7 +2289,7 @@ function handlePhysicsEvents(events) {
 const loop = new GameLoop({
   fixedDt: 1 / 60,
   onFixedUpdate: (dt) => {
-    if (labOpen) return;
+    if (labOpen || fkTutorialOpen) return;
 
     if (phase === 'DRIBBLE') {
       const gkX = defenderLineAI.getGoalkeeper().x;
@@ -1602,7 +2305,7 @@ const loop = new GameLoop({
         if (ev.type === 'dodged') {
           handleDodgeEvent(ev);
         } else if (ev.type === 'tackled' && phase === 'DRIBBLE') {
-          handleMiss('tackled');
+          handleMiss('tackled', ev);
           break;
         }
       }
@@ -1610,8 +2313,8 @@ const loop = new GameLoop({
       syncPhysicsActors();
       physics.step(dt);
 
-      // Soft-lock guard if striker stalls right at the goal line (MATCH mode only)
-      if (appMode !== 'SHOT_LAB' && phase === 'DRIBBLE' && striker.z <= PITCH.goalZ + 2.45) {
+      // Soft-lock guard if striker stalls right at the goal line (MATCH / PRACTICE dribble only)
+      if (!isFkActive() && appMode !== 'SHOT_LAB' && phase === 'DRIBBLE' && striker.z <= PITCH.goalZ + 2.45) {
         goalLineRushTimer += dt;
         if (goalLineRushTimer > 0.55) {
           handleMiss('tackled');
@@ -1632,9 +2335,15 @@ const loop = new GameLoop({
     }
   },
   onRender: (rawDt) => {
-    const simDt = labOpen ? 0 : rawDt;
+    const paused = labOpen || fkTutorialOpen;
+    const simDt = paused ? 0 : rawDt;
 
-    if (!labOpen) {
+    if (fkTutorialOpen) {
+      fkTutorialAnimTime += rawDt;
+      drawFkTutorialCanvas(fkTutorialAnimTime);
+    }
+
+    if (!paused) {
       elapsedTime += rawDt;
 
       // Advance unscaled phase timers
@@ -1650,7 +2359,11 @@ const loop = new GameLoop({
         if (phaseTimer <= 0 && pendingResolution) {
           const next = pendingResolution;
           pendingResolution = null;
-          if (next.kind === 'NEXT_WAVE') {
+          if (next.kind === 'FREE_KICK_BONUS') {
+            startFreeKickBonus(next.nextWave);
+          } else if (next.kind === 'NEXT_FREE_KICK') {
+            setupNextFreeKickPracticeSpot();
+          } else if (next.kind === 'NEXT_WAVE') {
             score.startNextWave();
             startWave(next.wave);
           } else if (next.kind === 'RETRY_WAVE') {
@@ -1670,7 +2383,7 @@ const loop = new GameLoop({
       } else if (phase === 'SHOT_FLIGHT') {
         const bt = physics.getBallTransform();
         const nearGoal = bt.pos.z < PITCH.goalZ + 10 && bt.pos.z > PITCH.goalZ - 1.5;
-        const dramaticShot = Math.abs(shotCurve) > 0.15 || (appMode !== 'SHOT_LAB' && score.inZone);
+        const dramaticShot = Math.abs(shotCurve) > 0.15 || (appMode !== 'SHOT_LAB' && appMode !== 'FREE_KICK' && score.inZone);
         const targetScale = nearGoal && dramaticShot ? 0.42 : 1.0;
         loop.timeScale += (targetScale - loop.timeScale) * Math.min(1, rawDt * 9);
       } else if (phase === 'RESOLUTION' && resolutionTimeScaleTimer > 0) {
@@ -1718,7 +2431,7 @@ const loop = new GameLoop({
           ? 'SHOT_CAM'
           : 'DRIBBLE';
 
-    const matchZoneActive = appMode !== 'SHOT_LAB' && score.inZone && camMode !== 'TITLE';
+    const matchZoneActive = appMode !== 'SHOT_LAB' && appMode !== 'FREE_KICK' && score.inZone && camMode !== 'TITLE';
     rig.update(simDt, rigState, ballVisual, camMode, matchZoneActive);
 
     // Project live 3D soccer ball into #gesture-canvas CSS pixels before kick
@@ -1748,7 +2461,7 @@ const loop = new GameLoop({
 
     ballModel.sync(ballVisual, simDt * loop.timeScale, {
       inZone: matchZoneActive,
-      isGoldenWave: appMode !== 'SHOT_LAB' && currentSpecialWave === 'GOLDEN',
+      isGoldenWave: appMode !== 'SHOT_LAB' && appMode !== 'FREE_KICK' && currentSpecialWave === 'GOLDEN',
     });
     syncActorVisuals(elapsedTime);
 
@@ -1759,11 +2472,11 @@ const loop = new GameLoop({
       stadium.setOpenAngles({ left: 0.4, center: 0.7, right: 0.4 });
     }
     stadium.update(simDt, elapsedTime);
-    if (!labOpen) {
+    if (!paused) {
       updateConfetti(rawDt);
     }
 
-    if ((appMode === 'MATCH' || appMode === 'PRACTICE') && phase !== 'TITLE' && phase !== 'GAME_OVER') {
+    if ((appMode === 'MATCH' || appMode === 'PRACTICE' || appMode === 'FREE_KICK') && phase !== 'TITLE' && phase !== 'GAME_OVER') {
       updateHUD(tel);
     }
 
@@ -1824,12 +2537,41 @@ ui.btnWaveNext.addEventListener('click', () => {
 ui.btnRematch.addEventListener('click', startNewRun);
 ui.btnHome.addEventListener('click', returnToTitle);
 ui.btnRestart.addEventListener('click', () => {
-  if (appMode === 'PRACTICE') {
+  if (appMode === 'FREE_KICK') {
+    startFreeKickMode();
+  } else if (appMode === 'PRACTICE') {
     startPracticeMode(currentWave);
   } else {
     startNewRun();
   }
 });
+
+if (ui.btnFkGuide) {
+  ui.btnFkGuide.addEventListener('click', () => {
+    sound.unlock();
+    sound.haptic(12);
+    openFkTutorial();
+  });
+}
+
+if (ui.btnFkStart) {
+  ui.btnFkStart.addEventListener('click', () => {
+    sound.unlock();
+    sound.haptic(14);
+    closeFkTutorial();
+  });
+}
+
+if (ui.fkTutorialModal) {
+  const stopModalEvent = (e) => {
+    e.stopPropagation();
+  };
+  ui.fkTutorialModal.addEventListener('pointerdown', stopModalEvent);
+  ui.fkTutorialModal.addEventListener('pointermove', stopModalEvent);
+  ui.fkTutorialModal.addEventListener('pointerup', stopModalEvent);
+  ui.fkTutorialModal.addEventListener('touchstart', stopModalEvent, { passive: true });
+  ui.fkTutorialModal.addEventListener('touchmove', stopModalEvent, { passive: true });
+}
 
 function syncMuteButtons(muted) {
   const icon = muted ? '🔇' : '🔊';
@@ -1856,7 +2598,7 @@ function setLabOpen(open) {
   if (ui.btnLabPhysics) {
     ui.btnLabPhysics.classList.toggle('active', labOpen);
   }
-  gesture.setEnabled(!labOpen && phase === 'DRIBBLE');
+  gesture.setEnabled(!labOpen && !fkTutorialOpen && phase === 'DRIBBLE');
 }
 
 ui.btnLab.addEventListener('click', () => setLabOpen(!labOpen));
@@ -1936,8 +2678,14 @@ for (const btn of ui.labDefBtns) {
     sound.haptic(12);
     hideImpactCard();
     labConfig.defenderMode = btn.dataset.labDef || 'SWAY';
+    if (labConfig.defenderMode === 'FREE_KICK') {
+      applyShotStyle('IMPACT_STRIKE');
+    }
     syncShotLabChips();
     resetShotLabSpot();
+    if (labConfig.defenderMode === 'FREE_KICK') {
+      maybeOpenFkTutorial();
+    }
   });
 }
 
@@ -1993,6 +2741,8 @@ window.addEventListener('keydown', (e) => {
     setLabOpen(!labOpen);
   } else if (e.code === 'KeyM') {
     handleMuteToggle();
+  } else if (e.code === 'KeyR' && appMode === 'FREE_KICK' && phase !== 'TITLE') {
+    startFreeKickMode();
   } else if (e.code === 'KeyR' && appMode === 'PRACTICE' && phase !== 'TITLE') {
     startPracticeMode(currentWave);
   } else if (e.code === 'KeyR' && appMode === 'MATCH' && phase === 'GAME_OVER') {
@@ -2016,7 +2766,7 @@ window.addEventListener('resize', handleResize);
 handleResize();
 
 // ---------------------------------------------------------------------------
-// 9. Boot into Live Title Stadium or Direct Shot Lab
+// 9. Boot into Live Title Stadium or Direct Shot Lab / Practice / Free Kick
 // ---------------------------------------------------------------------------
 applyShotStyle(shotStyle);
 const initialMode = new URLSearchParams(window.location.search).get('mode');
@@ -2024,6 +2774,8 @@ if (initialMode === 'shotlab') {
   startShotLab();
 } else if (initialMode === 'practice') {
   startPracticeMode(1);
+} else if (initialMode === 'freekick') {
+  startFreeKickMode();
 } else {
   returnToTitle();
 }
