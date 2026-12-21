@@ -170,22 +170,26 @@ export class FirstPersonRig {
       this._skillElapsed += safeDt;
     }
 
+    const isTapTouch = skillName === 'TAP_TOUCH';
     const skillDir =
-      Number.isFinite(strikerState.skillDir) && strikerState.skillDir !== 0
-        ? Math.sign(strikerState.skillDir)
-        : Number.isFinite(strikerState.cutDir) && strikerState.cutDir !== 0
-          ? Math.sign(strikerState.cutDir)
-          : this._skillDir;
+      isTapTouch && strikerState.skillDir === 0
+        ? 0
+        : Number.isFinite(strikerState.skillDir) && strikerState.skillDir !== 0
+          ? Math.sign(strikerState.skillDir)
+          : Number.isFinite(strikerState.cutDir) && strikerState.cutDir !== 0
+            ? Math.sign(strikerState.cutDir)
+            : this._skillDir;
 
     const hasExplicitSkillTimer =
       Number.isFinite(strikerState.skillTimer) && Number.isFinite(strikerState.skillDuration) && strikerState.skillDuration > 0;
     const isMarseille = skillName !== null && skillName.includes('MARSEILLE');
     const isPhantom = skillName !== null && skillName.includes('PHANTOM');
     const isCut =
-      (skillName !== null && (skillName.includes('CUT') || skillName === 'FEINT')) ||
-      (Number.isFinite(strikerState.cutTimer) && strikerState.cutTimer > 0);
+      !isTapTouch &&
+      ((skillName !== null && (skillName.includes('CUT') || skillName === 'FEINT')) ||
+        (Number.isFinite(strikerState.cutTimer) && strikerState.cutTimer > 0));
 
-    const defaultDur = isMarseille ? 0.56 : isPhantom ? 0.44 : 0.34;
+    const defaultDur = isMarseille ? 0.56 : isPhantom ? 0.44 : isTapTouch ? 0.2 : 0.34;
     const skillProgress = hasExplicitSkillTimer
       ? THREE.MathUtils.clamp(1 - strikerState.skillTimer / strikerState.skillDuration, 0, 1)
       : THREE.MathUtils.clamp(this._skillElapsed / defaultDur, 0, 1);
@@ -268,6 +272,7 @@ export class FirstPersonRig {
         isMarseille,
         isPhantom,
         isCut,
+        isTapTouch,
         skillDir,
         skillProgress,
         strikerState,
@@ -287,6 +292,7 @@ export class FirstPersonRig {
         isMarseille,
         isPhantom,
         isCut,
+        isTapTouch,
         skillDir,
         skillProgress
       );
@@ -295,7 +301,7 @@ export class FirstPersonRig {
       this._updateShotCamera(safeDt, sx, sy, sz, baseYaw, ballTransform, zoneActive, shakeX, shakeY, shakeRoll);
       this.rigGroup.visible = this._kickElapsed >= 0 && this._kickElapsed < 0.7;
       if (this.rigGroup.visible) {
-        this._updateCleats(sx, sy, sz, baseYaw, ballTransform, 0.25, false, false, false, 1, 0);
+        this._updateCleats(sx, sy, sz, baseYaw, ballTransform, 0.25, false, false, false, false, 1, 0);
       }
     }
 
@@ -354,6 +360,7 @@ export class FirstPersonRig {
     isMarseille,
     isPhantom,
     isCut,
+    isTapTouch,
     skillDir,
     skillProgress,
     strikerState,
@@ -387,6 +394,9 @@ export class FirstPersonRig {
     if (isCut) {
       const cutEnv = Math.sin(skillProgress * Math.PI);
       targetRoll = -skillDir * CUT_MAX_ROLL * Math.max(0.55, cutEnv);
+    } else if (isTapTouch) {
+      targetRoll =
+        skillDir !== 0 ? -skillDir * (3.8 * DEG2RAD) * Math.sin(skillProgress * Math.PI) : 0;
     } else if (isMarseille) {
       targetRoll = -skillDir * (6.5 * DEG2RAD) * Math.sin(skillProgress * Math.PI);
     } else if (isPhantom) {
@@ -517,6 +527,7 @@ export class FirstPersonRig {
     isMarseille,
     isPhantom,
     isCut,
+    isTapTouch,
     skillDir,
     skillProgress
   ) {
@@ -576,6 +587,23 @@ export class FirstPersonRig {
         lYaw = -0.42 * env;
         lRoll = -0.28 * env;
         rx += env * 0.12;
+      }
+    } else if (isTapTouch) {
+      const env = Math.sin(skillProgress * Math.PI);
+      if (skillDir < 0) {
+        rx -= env * 0.16;
+        ry += env * 0.06;
+        rz -= env * 0.09;
+        rYaw = 0.28 * env;
+      } else if (skillDir > 0) {
+        lx += env * 0.16;
+        ly += env * 0.06;
+        lz -= env * 0.09;
+        lYaw = -0.28 * env;
+      } else {
+        rz -= env * 0.14;
+        ry += env * 0.05;
+        rPitch = 0.22 * env;
       }
     } else if (isMarseille) {
       // Cross-step sole-drag roulette around the ball

@@ -504,4 +504,38 @@ export class SoundEngine {
     gain.connect(this.ctx.destination);
     noise.start(now);
   }
+
+  /**
+   * Short crisp leather "tok!" sound for nimble tap ball-touches.
+   */
+  playBallTap(forward = false) {
+    if (!this._ready()) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(forward ? 240 : 210, now);
+    osc.frequency.exponentialRampToValueAtTime(92, now + 0.055);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.065);
+
+    const click = this.ctx.createBufferSource();
+    click.buffer = this._createNoiseBuffer(0.03);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600, now);
+    filter.Q.setValueAtTime(1.4, now);
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.11, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    click.connect(filter);
+    filter.connect(cGain);
+    cGain.connect(this.ctx.destination);
+    click.start(now);
+  }
 }

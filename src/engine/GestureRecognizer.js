@@ -12,6 +12,7 @@ const TRAIL_COLORS = {
   SHOOT_STRAIGHT: '#22d3ee', // cyan
   SHOOT_CURL: '#fb923c', // orange
   CUT: '#34d399', // emerald
+  TAP_TOUCH: '#34d399', // emerald (forward push uses cyan #38bdf8)
   NONE: '#cbd5e1',
 };
 
@@ -27,6 +28,9 @@ const BACKSWING_MIN_MS = 140;
 const BACKSWING_FULL_SPAN_MS = 560;
 const BACKSWING_OVERCHARGE_MS = 780;
 const DRAG_START_PX = 16;
+const TAP_MAX_DIST_PX = 20;
+const TAP_MAX_PATH_PX = 24;
+const TAP_MAX_DURATION_MS = 190;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -120,6 +124,7 @@ function getTrailColor(gesture) {
   if (!gesture) return TRAIL_COLORS.NONE;
   if (gesture.type === 'MARSEILLE_TURN') return TRAIL_COLORS.MARSEILLE_TURN;
   if (gesture.type === 'PHANTOM_DRIBBLE') return TRAIL_COLORS.PHANTOM_DRIBBLE;
+  if (gesture.type === 'TAP_TOUCH') return gesture.direction === 0 ? '#38bdf8' : TRAIL_COLORS.TAP_TOUCH;
   if (gesture.type === 'CUT') return TRAIL_COLORS.CUT;
   if (gesture.type === 'SHOOT') {
     if (gesture.shotStyle === 'IMPACT_STRIKE' && gesture.contactGrade) {
@@ -500,7 +505,50 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
  * @returns {object | null}
  */
 export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) {
-  if (!Array.isArray(points) || points.length < 2) return null;
+  if (!Array.isArray(points) || points.length === 0) return null;
+
+  if (options?.allowTap === true) {
+    const tapStart = points[0];
+    const tapEnd = points[points.length - 1];
+    const tapDist = Math.hypot(tapEnd.x - tapStart.x, tapEnd.y - tapStart.y);
+    let tapPathLen = 0;
+    for (let i = 1; i < points.length; i++) {
+      tapPathLen += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    }
+    const tapDurationMs =
+      points.length >= 2 &&
+      Number.isFinite(tapStart.t) &&
+      Number.isFinite(tapEnd.t) &&
+      tapEnd.t >= tapStart.t
+        ? tapEnd.t - tapStart.t
+        : Math.max(0, Number.isFinite(options?.holdMs) ? options.holdMs : 0);
+
+    if (
+      tapDist <= TAP_MAX_DIST_PX &&
+      tapPathLen <= TAP_MAX_PATH_PX &&
+      tapDurationMs <= TAP_MAX_DURATION_MS
+    ) {
+      const refCenterX = Number.isFinite(options?.ballBounds?.cx)
+        ? options.ballBounds.cx
+        : Number.isFinite(options?.viewportWidth) && options.viewportWidth > 0
+          ? options.viewportWidth * 0.5
+          : DEFAULT_BALL_BOUNDS.cx;
+      const refR = Number.isFinite(options?.ballBounds?.r)
+        ? options.ballBounds.r
+        : DEFAULT_BALL_BOUNDS.r;
+      const centerBand = clamp(refR * 0.72, 46, 72);
+      const direction =
+        tapEnd.x < refCenterX - centerBand ? -1 : tapEnd.x > refCenterX + centerBand ? 1 : 0;
+      return {
+        type: 'TAP_TOUCH',
+        direction,
+        x: tapEnd.x,
+        y: tapEnd.y,
+      };
+    }
+  }
+
+  if (points.length < 2) return null;
 
   const shotStyle = SHOT_STYLES.includes(options?.shotStyle) ? options.shotStyle : 'ANGLE_CURL';
   const start = points[0];
@@ -562,18 +610,20 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
     }
   }
 
-  const isStrongUpward = dy <= -48;
+  const isStrongUpward = dy <= -60;
   const impactBounds =
     shotStyle === 'IMPACT_STRIKE' ? normalizeBallBounds(options?.ballBounds) : null;
-  const ballHitDMin = impactBounds ? findClosestHitOnBounds(points, impactBounds).dMin : Infinity;
-  const touchesBallUpward = Boolean(
-    impactBounds && dy <= -32 && ballHitDMin <= 1.15 * impactBounds.r
+  const isImpactShotCandidate = Boolean(
+    impactBounds &&
+      dy <= -68 &&
+      Math.abs(dy) >= Math.abs(dx) * 0.8 &&
+      end.y <= impactBounds.cy - 0.3 * impactBounds.r
   );
 
   // 2a. PHANTOM_DRIBBLE via single horizontal zigzag stroke
   if (
     !isStrongUpward &&
-    !touchesBallUpward &&
+    !isImpactShotCandidate &&
     bboxW >= 60 &&
     bboxW >= bboxH * 1.45 &&
     Math.abs(dy) <= bboxW * 0.65
@@ -594,9 +644,8 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
   // 2b. PHANTOM_DRIBBLE via rapid opposite two-swipe within 420ms
   const isHorizontalCut =
     Math.abs(dx) >= 38 &&
-    Math.abs(dx) > Math.abs(dy) * 1.45 &&
-    dy > -60 &&
-    !touchesBallUpward;
+    Math.abs(dx) > Math.abs(dy) * 1.15 &&
+    !isImpactShotCandidate;
   if (isHorizontalCut) {
     const dir = dx > 0 ? 1 : -1;
     if (
@@ -615,10 +664,7 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
 
   // 3. SHOOT: upward swipe classified per active shotStyle (evaluated before horizontal CUT)
   if (shotStyle === 'IMPACT_STRIKE') {
-    if (
-      (dy <= -45 && Math.abs(dy) >= Math.abs(dx) * 0.42) ||
-      (ballHitDMin <= 1.25 * impactBounds.r && dy <= -24)
-    ) {
+    if (isImpactShotCandidate) {
       return analyzeImpactStroke(points, options?.ballBounds ?? null, options?.holdMs ?? 0);
     }
   } else if (shotStyle === 'ARC_DRAW') {
@@ -708,10 +754,13 @@ export class GestureRecognizer {
     };
 
     this.enabled = true;
+    this.allowTap = options.allowTap !== false;
     this.shotStyle = SHOT_STYLES.includes(options.shotStyle) ? options.shotStyle : 'ANGLE_CURL';
     this.points = [];
     this.trails = [];
+    this.ripples = [];
     this._lastCut = null;
+    this._lastTap = null;
     this._activePointerId = null;
     this._ballBounds = null;
     this._holdStartMs = null;
@@ -774,6 +823,17 @@ export class GestureRecognizer {
       color,
       age: 0,
       duration: Math.max(0.05, this.options.fadeDurationMs / 1000),
+    });
+  }
+
+  _pushRipple(x, y, direction, color) {
+    this.ripples.push({
+      x,
+      y,
+      direction,
+      color,
+      age: 0,
+      duration: 0.28,
     });
   }
 
@@ -840,7 +900,30 @@ export class GestureRecognizer {
       shotStyle: this.shotStyle,
       ballBounds: this._ballBounds,
       holdMs,
+      allowTap: this.allowTap,
+      viewportWidth: this._width,
     });
+
+    if (gesture?.type === 'TAP_TOUCH') {
+      if (this._lastTap && nowMs - this._lastTap.time >= 0 && nowMs - this._lastTap.time <= 380) {
+        if (
+          gesture.direction !== 0 &&
+          this._lastTap.direction !== 0 &&
+          gesture.direction === -this._lastTap.direction
+        ) {
+          gesture.rapidSwitch = true;
+        } else if (gesture.direction === 0 && this._lastTap.direction === 0) {
+          gesture.rapidForward = true;
+        }
+      }
+      this._lastTap = { direction: gesture.direction, time: nowMs };
+      this._lastCut = null;
+      this._pushRipple(gesture.x, gesture.y, gesture.direction, getTrailColor(gesture));
+      this.onGesture(gesture);
+      return;
+    }
+
+    this._lastTap = null;
     this._pushTrail(stroke, getTrailColor(gesture));
 
     if (gesture) {
@@ -965,9 +1048,17 @@ export class GestureRecognizer {
       this.points = [];
       this._activePointerId = null;
       this._lastCut = null;
+      this._lastTap = null;
       this._holdStartMs = null;
       this._frozenHoldMs = 0;
       this._dragStartedMoving = false;
+    }
+  }
+
+  setAllowTap(enabled) {
+    this.allowTap = Boolean(enabled);
+    if (!this.allowTap) {
+      this._lastTap = null;
     }
   }
 
@@ -1182,19 +1273,73 @@ export class GestureRecognizer {
     }
     this.trails = alive;
 
-    // Draw currently active drag stroke
+    // Advance and draw expanding tap ball-touch ripples
+    const aliveRipples = [];
+    for (let i = 0; i < this.ripples.length; i++) {
+      const rp = this.ripples[i];
+      rp.age += stepDt;
+      if (rp.age < rp.duration) {
+        const t = rp.age / rp.duration;
+        const radius = 12 + t * 34;
+        ctx.save();
+        ctx.globalAlpha = (1 - t) * 0.85;
+        ctx.strokeStyle = rp.color;
+        ctx.lineWidth = Math.max(1.5, 3.4 * (1 - t));
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Directional chevron inside ripple (<, >, or ^)
+        const s = 6 + t * 4;
+        ctx.beginPath();
+        if (rp.direction < 0) {
+          ctx.moveTo(rp.x + s * 0.4, rp.y - s);
+          ctx.lineTo(rp.x - s * 0.6, rp.y);
+          ctx.lineTo(rp.x + s * 0.4, rp.y + s);
+        } else if (rp.direction > 0) {
+          ctx.moveTo(rp.x - s * 0.4, rp.y - s);
+          ctx.lineTo(rp.x + s * 0.6, rp.y);
+          ctx.lineTo(rp.x - s * 0.4, rp.y + s);
+        } else {
+          ctx.moveTo(rp.x - s, rp.y + s * 0.4);
+          ctx.lineTo(rp.x, rp.y - s * 0.6);
+          ctx.lineTo(rp.x + s, rp.y + s * 0.4);
+        }
+        ctx.stroke();
+        ctx.restore();
+        aliveRipples.push(rp);
+      }
+    }
+    this.ripples = aliveRipples;
+
+    // Draw currently active drag stroke with live dribble/shot color preview
+    let activeColor = TRAIL_COLORS.active;
+    let isShootPreview = false;
     if (this.points.length >= 2) {
-      this._drawSmoothStroke(ctx, this.points, TRAIL_COLORS.active, 0.95, 6);
+      const previewNow = this._nowMs();
+      const previewHoldMs = this._dragStartedMoving
+        ? this._frozenHoldMs
+        : Math.max(0, previewNow - (this._holdStartMs ?? previewNow));
+      const previewGesture = classifyStroke(this.points, this._lastCut, previewNow, {
+        shotStyle: this.shotStyle,
+        ballBounds: this._ballBounds,
+        holdMs: previewHoldMs,
+        allowTap: false,
+        viewportWidth: this._width,
+      });
+      activeColor = previewGesture ? getTrailColor(previewGesture) : TRAIL_COLORS.active;
+      isShootPreview = previewGesture?.type === 'SHOOT';
+      this._drawSmoothStroke(ctx, this.points, activeColor, 0.95, isShootPreview ? 7 : 6);
     }
 
     if (this.points.length >= 1) {
       const head = this.points[this.points.length - 1];
       ctx.save();
       ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 16;
+      ctx.shadowColor = activeColor;
+      ctx.shadowBlur = isShootPreview ? 20 : 16;
       ctx.beginPath();
-      ctx.arc(head.x, head.y, 5, 0, Math.PI * 2);
+      ctx.arc(head.x, head.y, isShootPreview ? 7 : 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -1215,8 +1360,10 @@ export class GestureRecognizer {
     }
     this.points = [];
     this.trails = [];
+    this.ripples = [];
     this._activePointerId = null;
     this._lastCut = null;
+    this._lastTap = null;
     this._holdStartMs = null;
     this._frozenHoldMs = 0;
     this._dragStartedMoving = false;

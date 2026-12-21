@@ -163,8 +163,8 @@ export class DefenderLineAI {
       reacting: false,
       rushActive: false,
       angleClosing: false,
-      blockWidth: 1.12,
-      diveSpeed: 3.2,
+      blockWidth: 1.24,
+      diveSpeed: 4.4,
       startDiveX: 0,
       targetDiveX: 0,
       beaten: false,
@@ -240,8 +240,8 @@ export class DefenderLineAI {
       reacting: false,
       rushActive: false,
       angleClosing: isGkRush,
-      blockWidth: isGkRush ? 1.52 : 1.12,
-      diveSpeed: 3.3,
+      blockWidth: isGkRush ? 1.68 : 1.24,
+      diveSpeed: 4.5,
       startDiveX: gkX,
       targetDiveX: gkX,
       beaten: false,
@@ -320,8 +320,8 @@ export class DefenderLineAI {
       reacting: false,
       rushActive: false,
       angleClosing: false,
-      blockWidth: 1.12,
-      diveSpeed: 3.3,
+      blockWidth: 1.24,
+      diveSpeed: 4.5,
       startDiveX: gkX,
       targetDiveX: gkX,
       beaten: false,
@@ -384,7 +384,7 @@ export class DefenderLineAI {
     const speedXZ = Math.hypot(vx, vz);
     const perpRightX = speedXZ > 1e-6 ? -vz / speedXZ : 1;
     const a = safeCurve * 18.0;
-    const predictedX = shotOriginX + vx * t + 0.5 * a * 0.50 * perpRightX * t * t;
+    const predictedX = shotOriginX + vx * t + 0.5 * a * 0.56 * perpRightX * t * t;
     const curveHesitation = Math.abs(safeCurve) >= 0.35 ? 0.04 : 0;
 
     if (this.isFreeKick) {
@@ -394,15 +394,15 @@ export class DefenderLineAI {
           d.jumpTimer = 0.55;
         }
       }
-      this.gk.reactionTimer = 0.27 + curveHesitation;
-      this.gk.diveSpeed = 3.3;
+      this.gk.reactionTimer = 0.23 + curveHesitation;
+      this.gk.diveSpeed = 4.5;
     } else {
       this.gk.reactionTimer = this.isShotLab
-        ? 0.25 + curveHesitation
-        : Math.max(0.18, 0.26 - (this.wave - 1) * 0.015) + curveHesitation;
+        ? 0.21 + curveHesitation
+        : Math.max(0.15, 0.22 - (this.wave - 1) * 0.014) + curveHesitation;
       this.gk.diveSpeed = this.isShotLab
-        ? 3.3
-        : Math.min(4.6, 3.2 + (this.wave - 1) * 0.26);
+        ? 4.5
+        : Math.min(6.2, 4.4 + (this.wave - 1) * 0.34);
     }
     this.gk.startDiveX = this.gk.x;
     this.gk.targetDiveX = clamp(predictedX, -3.25, 3.25);
@@ -633,7 +633,9 @@ export class DefenderLineAI {
           } else {
             const countered =
               (d.role === 'PRESSER' &&
-                (strikerState.skill === 'CUT' || strikerState.skill === 'MARSEILLE')) ||
+                (strikerState.skill === 'CUT' ||
+                  strikerState.skill === 'TAP_TOUCH' ||
+                  strikerState.skill === 'MARSEILLE')) ||
               (d.role === 'MARKER' && strikerState.skill === 'MARSEILLE') ||
               (d.role === 'BLOCKER' && marseilleEarly);
 
@@ -701,7 +703,7 @@ export class DefenderLineAI {
           gk.vz = 0;
         }
         gk.angleClosing = true;
-        gk.blockWidth = 1.52;
+        gk.blockWidth = 1.68;
         gk.rushActive = false;
       } else if (
         !this.isShotLab &&
@@ -711,7 +713,7 @@ export class DefenderLineAI {
       ) {
         gk.angleClosing = true;
         gk.rushActive = true;
-        gk.blockWidth = 1.52;
+        gk.blockWidth = 1.68;
         const goalDistZ = strikerState.z - this.pitch.goalZ;
         if (goalDistZ < 6.5) {
           const dist = Math.hypot(dxToStriker, dzToStriker);
@@ -752,7 +754,7 @@ export class DefenderLineAI {
         }
       } else if (!this.isShotLab && !strikerState.hasShot && strikerState.z - this.pitch.goalZ < 8.5) {
         gk.angleClosing = false;
-        gk.blockWidth = 1.12;
+        gk.blockWidth = 1.24;
         gk.rushActive = true;
         const dist = Math.hypot(dxToStriker, dzToStriker);
         if (dist > 0.01) {
@@ -771,7 +773,7 @@ export class DefenderLineAI {
         }
       } else {
         gk.angleClosing = false;
-        gk.blockWidth = 1.12;
+        gk.blockWidth = 1.24;
         gk.rushActive = false;
         const targetX = clamp(strikerState.x * 0.45, -2.6, 2.6);
         const stepX = clamp((targetX - gk.x) * 5.0, -4.5, 4.5);
@@ -833,7 +835,7 @@ export class DefenderLineAI {
       reacting: Boolean(gk.reacting),
       rushActive: gk.rushActive,
       angleClosing: Boolean(gk.angleClosing),
-      blockWidth: gk.blockWidth ?? 1.12,
+      blockWidth: gk.blockWidth ?? 1.24,
       beaten: false,
       stunTimer: 0,
       runCycle: gk.runCycle,

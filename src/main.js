@@ -18,22 +18,22 @@ const SHOT_STYLE_META = {
   ANGLE_CURL: {
     shortLabel: 'A 방향',
     hint: '↑ 직선 · ↗ 우측 감아차기 · ↖ 좌측 감아차기',
-    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · ↑/↖/↗ 커브슛',
+    strip: '탭 잔발 · ←→ 볼터치 · ⇄ 팬텀 · ↑/↖/↗ 슛',
   },
   ARC_DRAW: {
     shortLabel: 'B 궤적',
     hint: '↗ 대각 직선강슛 · ( 우측 감기 · ) 좌측 감기',
-    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · ↗ 조준 · ( ) 감아차기',
+    strip: '탭 잔발 · ←→ 볼터치 · ⇄ 팬텀 · ↗/( ) 슛',
   },
   HOOK_FLICK: {
     shortLabel: 'C 끝꺾기',
     hint: '위로 긋다 끝에서 → 우측감기 · ← 좌측감기',
-    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · ↑→/← 끝꺾기 슛',
+    strip: '탭 잔발 · ←→ 볼터치 · ⇄ 팬텀 · ↑→/← 슛',
   },
   IMPACT_STRIKE: {
     shortLabel: 'D 임팩트',
     hint: '공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 슛! (가장자리=감기/칩)',
-    strip: '○ 턴 · ←→ 볼터치 · ⇄ 팬텀 · 공 스와이프',
+    strip: '탭 잔발 · ←→ 볼터치 · ⇄ 팬텀 · 공 위로 슛',
   },
 };
 
@@ -170,9 +170,9 @@ function syncPhysicsActors() {
   }
   const gk = defenderLineAI.getGoalkeeper();
   const gkDiving = Boolean(gk.reacting) && (gk.diveProgress ?? 0) >= 0.25;
-  const gkHeight = gkDiving ? 1.38 : 1.75;
-  const gkCenterY = gkDiving ? 0.72 : 0.88;
-  physics.syncGoalkeeperBody(gk.x, gkCenterY, gk.z, gk.blockWidth ?? 1.12, gkHeight);
+  const gkHeight = gkDiving ? 1.50 : 1.82;
+  const gkCenterY = gkDiving ? 0.78 : 0.91;
+  physics.syncGoalkeeperBody(gk.x, gkCenterY, gk.z, gk.blockWidth ?? 1.24, gkHeight);
 }
 
 function enrichBallTransform(bt) {
@@ -1209,6 +1209,7 @@ function startWave(waveNum) {
   hideSkillToast();
 
   gesture.setShotStyle(shotStyle);
+  gesture.setAllowTap(!isFkActive());
   const styleMeta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
   if (ui.gestureStrip) {
     ui.gestureStrip.textContent = styleMeta.strip;
@@ -1290,6 +1291,7 @@ function setupFreeKickScene({
 
   // Force IMPACT_STRIKE (D) during Free Kick without clobbering user's normal wave style
   gesture.setShotStyle('IMPACT_STRIKE');
+  gesture.setAllowTap(false);
   if (ui.gestureStrip) {
     ui.gestureStrip.textContent = '공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 프리킥!';
   }
@@ -1466,6 +1468,7 @@ function resetShotLabSpot() {
   stadium.setOpenAngles(tel.openAngles);
 
   phase = 'DRIBBLE';
+  gesture.setAllowTap(!isLabFk);
   gesture.setEnabled(!labOpen && !fkTutorialOpen);
   syncFkGuideButton();
   const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
@@ -1643,7 +1646,16 @@ function handleGesture(g) {
   const res = striker.triggerGesture(g, defenderLineAI);
   if (!res.accepted) return;
 
-  if (g.type === 'CUT') {
+  if (g.type === 'TAP_TOUCH') {
+    sound.playBallTap(res.direction === 0);
+    sound.haptic(10);
+    rig.triggerFovPunch(res.direction === 0 ? 4.2 : 2.0);
+    if (res.direction === 0) {
+      showSkillToast(res.rapidForward ? 'BURST! 볼 주의' : 'PUSH!', 'cyan', 0.45);
+    } else {
+      showSkillToast(res.rapidSwitch ? 'TOK-TOK!' : 'TOK!', 'emerald', 0.45);
+    }
+  } else if (g.type === 'CUT') {
     sound.playWhoosh('CUT');
     sound.haptic(16);
     rig.triggerFovPunch(3.5);

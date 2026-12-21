@@ -38,6 +38,8 @@ export class AutoRunStriker {
     this.touchStrength = 0.65;
     this.isHeavyTouch = false;
     this.ballExposedTimer = 0;
+    this.burstTimer = 0;
+    this.lastForwardTapTime = -99;
   }
 
   setupShotLabSpot({ x = 0, distance = 20, gkX = 0 } = {}) {
@@ -62,6 +64,8 @@ export class AutoRunStriker {
     this.touchStrength = 0.65;
     this.isHeavyTouch = false;
     this.ballExposedTimer = 0;
+    this.burstTimer = 0;
+    this.lastForwardTapTime = -99;
     const goalTargetX = clamp((Number.isFinite(gkX) ? gkX : 0) * 0.3, -1.8, 1.8);
     this.facingYaw = Math.atan2(this.x - goalTargetX, Math.max(4.5, this.z - this.pitch.goalZ));
   }
@@ -83,6 +87,49 @@ export class AutoRunStriker {
     }
 
     switch (gesture.type) {
+      case 'TAP_TOUCH': {
+        const dir = gesture.direction === 0 ? 0 : normalizeDir(gesture.direction);
+        if (dir === 0) {
+          const rapidForward =
+            Boolean(gesture.rapidForward) || this.elapsed - this.lastForwardTapTime <= 0.45;
+          this.lastForwardTapTime = this.elapsed;
+          this.targetX = this.x;
+          this.skill = 'TAP_TOUCH';
+          this.skillDuration = 0.22;
+          this.skillTimer = 0.22;
+          this.skillDir = 0;
+          this.burstTimer = 0.24;
+          this.touchStrength = 0.45;
+          this.isHeavyTouch = false;
+          this.ballExposedTimer = rapidForward ? 0.24 : 0;
+          this.lastSkillTime = this.elapsed;
+          this.lastSkillType = 'TAP_TOUCH';
+          return {
+            accepted: true,
+            skill: 'TAP_TOUCH',
+            direction: 0,
+            rapidForward,
+            stunnedIds: [],
+          };
+        }
+        this.targetX = clamp(this.x + dir * 1.15, -8.5, 8.5);
+        this.skill = 'TAP_TOUCH';
+        this.skillDuration = 0.19;
+        this.skillTimer = 0.19;
+        this.skillDir = dir;
+        this.touchStrength = 0.35;
+        this.isHeavyTouch = false;
+        this.ballExposedTimer = 0;
+        this.lastSkillTime = this.elapsed;
+        this.lastSkillType = 'TAP_TOUCH';
+        return {
+          accepted: true,
+          skill: 'TAP_TOUCH',
+          direction: dir,
+          rapidSwitch: Boolean(gesture.rapidSwitch),
+          stunnedIds: [],
+        };
+      }
       case 'CUT': {
         const dir = normalizeDir(gesture.direction ?? 1);
         const touchStrength = clamp(
@@ -138,6 +185,7 @@ export class AutoRunStriker {
       case 'SHOOT': {
         this.hasShot = true;
         this.isCharging = false;
+        this.burstTimer = 0;
         this.vx = 0;
         this.vz = 0;
         this.skill = 'NONE';
@@ -188,6 +236,9 @@ export class AutoRunStriker {
       }
 
       let forwardSpeed = this.baseSpeed * speedFactor;
+      if (this.burstTimer > 0) {
+        forwardSpeed *= 1.28;
+      }
       if (this.isCharging) {
         forwardSpeed *= 0.55;
       }
@@ -199,7 +250,8 @@ export class AutoRunStriker {
       }
     }
 
-    const lateralRate = this.skill === 'CUT' ? 14.0 : 9.5;
+    const lateralRate =
+      this.skill === 'TAP_TOUCH' ? 16.5 : this.skill === 'CUT' ? 14.0 : 9.5;
     const alpha = 1 - Math.exp(-lateralRate * dt);
     const maxLateralX = this.pitch.halfWidth - 1.0;
     this.x = clamp(this.x + (this.targetX - this.x) * alpha, -maxLateralX, maxLateralX);
@@ -211,7 +263,9 @@ export class AutoRunStriker {
     const desiredYaw =
       this.skill === 'CUT'
         ? goalYaw - this.skillDir * 0.14 * Math.sin(progress * Math.PI)
-        : goalYaw;
+        : this.skill === 'TAP_TOUCH' && this.skillDir !== 0
+          ? goalYaw - this.skillDir * 0.08 * Math.sin(progress * Math.PI)
+          : goalYaw;
     this.facingYaw += (desiredYaw - this.facingYaw) * (1 - Math.exp(-8.5 * dt));
 
     this.vx = (this.x - prevX) / dt;
@@ -228,6 +282,10 @@ export class AutoRunStriker {
       }
     }
 
+    if (this.burstTimer > 0) {
+      this.burstTimer = Math.max(0, this.burstTimer - dt);
+    }
+
     this.ballExposedTimer = Math.max(0, this.ballExposedTimer - dt);
     if (this.ballExposedTimer === 0) {
       this.isHeavyTouch = false;
@@ -240,10 +298,22 @@ export class AutoRunStriker {
     let offsetLat = 0;
     let dist = 1.32;
 
-    if (this.ballExposedTimer > 0) {
+    if (this.ballExposedTimer > 0 && this.isHeavyTouch) {
       const env = Math.sin((1 - this.ballExposedTimer / 0.42) * Math.PI);
       dist = 1.32 + 1.55 * env;
       offsetLat = this.skillDir * 0.85 * env;
+    } else if (this.ballExposedTimer > 0) {
+      const env = Math.sin((1 - this.ballExposedTimer / 0.24) * Math.PI);
+      dist = 1.32 + 0.85 * env;
+      offsetLat = 0;
+    } else if (this.skill === 'TAP_TOUCH') {
+      if (this.skillDir === 0) {
+        dist = 1.32 + 0.58 * Math.sin(progress * Math.PI);
+        offsetLat = 0;
+      } else {
+        dist = 1.18;
+        offsetLat = this.skillDir * 0.18 * Math.sin(progress * Math.PI);
+      }
     } else if (this.skill === 'CUT') {
       dist = 1.26;
       offsetLat = this.skillDir * 0.26 * Math.sin(progress * Math.PI);
