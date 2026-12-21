@@ -629,15 +629,15 @@ test('DefenderLineAI onShotFired shifts GK targetDiveX with aimOffset and uses b
   ai.onShotFired(0, shotZ, 0, 27.5, 0, 0.7);
   const rightDiveX = ai.gk.targetDiveX;
   assert.ok(rightDiveX > 0.5, `aimOffset > 0 should shift targetDiveX right, got ${rightDiveX}`);
-  assert.equal(ai.gk.reactionTimer, 0.16);
-  assert.equal(ai.gk.diveSpeed, 7.8);
+  assert.equal(ai.gk.reactionTimer, 0.25);
+  assert.equal(ai.gk.diveSpeed, 3.3);
 
   ai.onShotFired(0, shotZ, 0, 27.5, 0, -0.7);
   const leftDiveX = ai.gk.targetDiveX;
   assert.ok(leftDiveX < -0.5, `aimOffset < 0 should shift targetDiveX left, got ${leftDiveX}`);
   assert.ok(Math.abs(leftDiveX + rightDiveX) < 1e-6, 'symmetric aimOffset should mirror targetDiveX');
-  assert.equal(ai.gk.reactionTimer, 0.16);
-  assert.equal(ai.gk.diveSpeed, 7.8);
+  assert.equal(ai.gk.reactionTimer, 0.25);
+  assert.equal(ai.gk.diveSpeed, 3.3);
 });
 
 test('AutoRunStriker slows forward speed to 0.55x while charging and forwards TrackMan impact fields on SHOOT', () => {
@@ -788,7 +788,7 @@ test('DefenderLineAI 1v1 GK advances into Starfish angle-closing rush and tackle
   );
   assert.equal(gk.angleClosing, true);
   assert.equal(gk.rushActive, true);
-  assert.equal(gk.blockWidth, 1.95);
+  assert.equal(gk.blockWidth, 1.52);
   assert.ok(gk.x > 0.4, 'GK should track along goal-center -> striker bisector toward +X');
 
   // Once shot starts flying, GK retains Starfish blockWidth & angleClosing
@@ -796,7 +796,7 @@ test('DefenderLineAI 1v1 GK advances into Starfish angle-closing rush and tackle
   ai.update(0.05, { ...striker1v1, hasShot: true }, true);
   const gkFlying = ai.getGoalkeeper();
   assert.equal(gkFlying.angleClosing, true);
-  assert.equal(gkFlying.blockWidth, 1.95);
+  assert.equal(gkFlying.blockWidth, 1.52);
   assert.equal(gkFlying.rushActive, false);
   assert.ok(Number.isFinite(ai.gk.targetDiveX), 'safeSpeed floor prevents NaN/Infinity on 0 speed');
 
@@ -817,7 +817,7 @@ test('DefenderLineAI 1v1 GK advances into Starfish angle-closing rush and tackle
   // spawnWave resets angleClosing and blockWidth
   ai.spawnWave(1);
   assert.equal(ai.getGoalkeeper().angleClosing, false);
-  assert.equal(ai.getGoalkeeper().blockWidth, 1.45);
+  assert.equal(ai.getGoalkeeper().blockWidth, 1.12);
   assert.equal(ai.labDefenderMode, null);
 });
 
@@ -827,7 +827,7 @@ test('DefenderLineAI spawnShotLab GK_RUSH places 0 defenders and holds GK in ang
 
   assert.equal(lab.defenders.length, 0);
   assert.equal(lab.goalkeeper.angleClosing, true);
-  assert.equal(lab.goalkeeper.blockWidth, 1.95);
+  assert.equal(lab.goalkeeper.blockWidth, 1.52);
   assert.equal(lab.goalkeeper.rushActive, false);
   assert.ok(lab.goalkeeper.z >= -29 && lab.goalkeeper.z <= -18);
 
@@ -854,7 +854,7 @@ test('DefenderLineAI spawnShotLab GK_RUSH places 0 defenders and holds GK in ang
   }
   const gkAfter = ai.getGoalkeeper();
   assert.equal(gkAfter.angleClosing, true);
-  assert.equal(gkAfter.blockWidth, 1.95);
+  assert.equal(gkAfter.blockWidth, 1.52);
   assert.equal(gkAfter.rushActive, false);
   assert.ok(gkAfter.z >= -29 && gkAfter.z <= -17);
   assert.ok(Math.abs(gkAfter.z - (sz - 4.2)) < 0.05);
@@ -1055,7 +1055,7 @@ test('DefenderLineAI spawnFreeKick creates jumping FK_WALL and far-post GK with 
   // Right-side strikerX flips GK to left far post; negative strikerX keeps GK on +1.45
   assert.equal(fk.goalkeeper.x, 1.45);
   assert.equal(fk.goalkeeper.angleClosing, false);
-  assert.equal(fk.goalkeeper.blockWidth, 1.5);
+  assert.equal(fk.goalkeeper.blockWidth, 1.12);
 
   // Wall defenders stand ~0.95m apart shoulder-to-shoulder
   const spacing = Math.hypot(
@@ -1086,8 +1086,8 @@ test('DefenderLineAI spawnFreeKick creates jumping FK_WALL and far-post GK with 
 
   // Fire free kick shot -> wall jumps above 0.5m then lands back at 0
   ai.onShotFired(-2.5, DEFAULT_PITCH.goalZ + 21, 0.75, 26, 0, -0.3);
-  assert.equal(ai.gk.reactionTimer, 0.16);
-  assert.equal(ai.gk.diveSpeed, 7.9);
+  assert.equal(ai.gk.reactionTimer, 0.31);
+  assert.equal(ai.gk.diveSpeed, 3.3);
   const jumpingNow = ai.getDefenders();
   assert.ok(jumpingNow.every((d) => d.jumping === true));
 

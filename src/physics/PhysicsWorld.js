@@ -19,6 +19,7 @@ export const FIXED_SHOT_LOFT = 5.6;    // Locked upward velocity (m/s)
 export const BASE_GRAVITY = -12.5;     // Arcade gravity (m/s^2)
 export const LAUNCH_OFFSET_RAD = 0.08; // Initial opposite offset for banana kick
 export const MAX_AIM_SHIFT_RAD = 0.23; // Max lateral aim shift at |aimOffset| = 1
+export const IMPACT_AIM_SHIFT_RAD = 0.27; // Wider aim shift for IMPACT_STRIKE shots
 export const MAGNUS_ACCEL = 18.0;      // Lateral acceleration at curve=1, full speed
 
 // Collision bitmasks
@@ -560,7 +561,7 @@ export class PhysicsWorld {
     const safeAimOffset = clamp(Number.isFinite(aimOffset) ? aimOffset : 0, -1.15, 1.15);
 
     // Positive aimOffset = screen-right = negative yaw in Three.js Y-up
-    const aimedYaw = safeYaw - safeAimOffset * MAX_AIM_SHIFT_RAD;
+    const aimedYaw = safeYaw - safeAimOffset * IMPACT_AIM_SHIFT_RAD;
     const fwdX = -Math.sin(aimedYaw);
     const fwdZ = -Math.cos(aimedYaw);
 
@@ -588,7 +589,7 @@ export class PhysicsWorld {
     this.ballBody.force.set(0, 0, 0);
     this.ballBody.torque.set(0, 0, 0);
 
-    const launchYaw = aimedYaw + safeCurve * (LAUNCH_OFFSET_RAD * 0.65);
+    const launchYaw = aimedYaw + safeCurve * 0.068;
     const vx = -Math.sin(launchYaw) * safeSpeed;
     const vy = safeLoft;
     const vz = -Math.cos(launchYaw) * safeSpeed;

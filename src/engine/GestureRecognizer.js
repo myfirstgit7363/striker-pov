@@ -223,21 +223,25 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
   const u = (hitX - cx) / r; // - left edge, + right edge
   const closestV = (cy - hitY) / r; // - bottom of ball, + top of ball (screen +Y is down)
 
-  // Blend touch-down entry point when player starts directly on/near the ball (<= 1.25 * r),
-  // preserving closestV = 0 for full-swing strokes starting far outside the ball.
+  // Only blend entryV when touch starts strictly inside the ball's central column near the top/bottom rim,
+  // so swipes starting below the ball or on lower-center keep v = closestV ≈ 0.
   const entryDist = Math.hypot(pts[0].x - cx, pts[0].y - cy);
   let v = closestV;
-  if (entryDist <= 1.25 * r) {
+  if (entryDist <= 0.92 * r && Math.abs(pts[0].x - cx) <= 0.65 * r) {
     const entryV = (cy - pts[0].y) / r;
-    const strokeDx = pts[pts.length - 1].x - pts[0].x;
-    const strokeDy = pts[pts.length - 1].y - pts[0].y;
-    const isMostlyVertical = Math.abs(strokeDy) > Math.abs(strokeDx) * 1.1;
-    const entryWeight = entryDist <= 1.15 * r && isMostlyVertical ? 0.65 : 0.55;
-    v = clamp(closestV * (1 - entryWeight) + entryV * entryWeight, -1.2, 1.2);
+    if (entryV <= -0.55 || entryV >= 0.45) {
+      const strokeDx = pts[pts.length - 1].x - pts[0].x;
+      const strokeDy = pts[pts.length - 1].y - pts[0].y;
+      const isMostlyVertical = Math.abs(strokeDy) > Math.abs(strokeDx) * 1.1;
+      const entryWeight = isMostlyVertical ? 0.65 : 0.55;
+      v = clamp(closestV * (1 - entryWeight) + entryV * entryWeight, -1.2, 1.2);
+    }
   }
   const radial = Math.hypot(u, v);
 
-  // Locate first movement past 14px so initial stationary backswing hold is excluded from dwell
+  const safeHoldMs = Math.max(0, Number.isFinite(holdMs) ? holdMs : 0);
+
+  // Locate first movement past 14px so initial stationary backswing hold is excluded from dwell & speed
   let moveStartIdx = 0;
   for (let i = 1; i < pts.length; i++) {
     if (Math.hypot(pts[i].x - pts[0].x, pts[i].y - pts[0].y) > 14) {
@@ -262,24 +266,43 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
     }
   }
 
-  // Skip leading stationary pre-move pause if player started holding directly on the ball
+  // Exclude pre-motion hold pause when measuring swing speed at impact
+  const hadInitialHold =
+    moveStartIdx > 0 && (safeHoldMs >= 80 || pts[moveStartIdx].t - pts[0].t > 90);
   let vStart = i0;
-  while (
-    vStart < moveStartIdx &&
-    vStart < i1 - 1 &&
-    pts[vStart + 1].t - pts[vStart].t > 100
-  ) {
-    const segDtS = Math.max(1, pts[vStart + 1].t - pts[vStart].t) / 1000;
-    const segSpeed =
-      Math.hypot(pts[vStart + 1].x - pts[vStart].x, pts[vStart + 1].y - pts[vStart].y) / segDtS;
-    if (segSpeed < 150) {
-      vStart++;
-    } else {
-      break;
+  if (hadInitialHold && moveStartIdx < pts.length - 1) {
+    vStart = Math.max(i0, moveStartIdx);
+    if (i1 <= vStart) {
+      i1 = Math.min(pts.length - 1, vStart + 1);
+    }
+    while (
+      i1 < pts.length - 1 &&
+      Math.hypot(pts[i1].x - pts[vStart].x, pts[i1].y - pts[vStart].y) < 18
+    ) {
+      i1++;
+    }
+  } else {
+    while (
+      vStart < moveStartIdx &&
+      vStart < i1 - 1 &&
+      pts[vStart + 1].t - pts[vStart].t > 100
+    ) {
+      const segDtS = Math.max(1, pts[vStart + 1].t - pts[vStart].t) / 1000;
+      const segSpeed =
+        Math.hypot(pts[vStart + 1].x - pts[vStart].x, pts[vStart + 1].y - pts[vStart].y) / segDtS;
+      if (segSpeed < 150) {
+        vStart++;
+      } else {
+        break;
+      }
     }
   }
 
-  const dtImpactS = Math.max(1, pts[i1].t - pts[vStart].t) / 1000;
+  let rawDtMs = Math.max(1, pts[i1].t - pts[vStart].t);
+  if (hadInitialHold && vStart === 0) {
+    rawDtMs = Math.max(16, rawDtMs - safeHoldMs);
+  }
+  const dtImpactS = rawDtMs / 1000;
   const ivx = (pts[i1].x - pts[vStart].x) / dtImpactS;
   const ivy = (pts[i1].y - pts[vStart].y) / dtImpactS;
   const impactSpeedPxS = Math.hypot(ivx, ivy);
@@ -327,8 +350,6 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
   const { swingPoints, impactSampleIdx } = resampleSwingPoints(pts, bounds, u, v, 14);
 
   // Step E: Physics outputs
-  const safeHoldMs = Math.max(0, Number.isFinite(holdMs) ? holdMs : 0);
-
   if (radial > 1.38 || (impactSpeedPxS < 180 && afterPathLen < 18)) {
     return {
       type: 'SHOOT',
@@ -357,28 +378,49 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
   }
 
   const cosContact =
-    radial <= 0.96
-      ? Math.sqrt(Math.max(0.24, 1 - 0.62 * radial * radial))
-      : clamp(0.68 - (radial - 0.96) * 1.15, 0.28, 0.68);
+    radial <= 1.02
+      ? Math.sqrt(Math.max(0.36, 1 - 0.45 * radial * radial))
+      : clamp(0.68 - (radial - 1.02) * 1.15, 0.28, 0.68);
   const holdRatio = clamp((safeHoldMs - BACKSWING_MIN_MS) / BACKSWING_FULL_SPAN_MS, 0, 1);
-  const swingRatio = clamp((impactSpeedPxS - 320) / 1800, 0.12, 1.0);
+  const swingRatio = clamp((impactSpeedPxS - 280) / 1150, 0.15, 1.0);
   const speed = clamp(
-    (17.8 + swingRatio * 8.6 + holdRatio * 8.4) * cosContact * (0.64 + 0.36 * followThrough),
+    (20.5 + swingRatio * 8.0 + holdRatio * 7.5) * cosContact * (0.66 + 0.34 * followThrough),
     8.5,
-    35.5
+    36.0
   );
+
+  // Match trajectory aiming & curl directly to what the player drew on screen
+  const strokeStart = pts[0];
+  const totalDx = end.x - strokeStart.x;
+  const totalDy = end.y - strokeStart.y;
+  const chordAngleRad = Math.atan2(totalDx, Math.max(30, -totalDy));
+  const bowX = computeMaxBowX(pts, strokeStart, totalDx, totalDy);
+  const bowCurve = Math.abs(bowX) < 10 ? 0 : clamp(-bowX / 58, -1.0, 1.0);
   const ftTurnRad = clamp(afterAngleRad - swingAngleRad, -1.0, 1.0);
+  const ftCurve = Math.abs(ftTurnRad) < 0.12 ? 0 : clamp(ftTurnRad * 0.72, -0.85, 0.85);
+
+  // Avoid parasitic side-spin on straight diagonal shots that pass through the ball off-center due to parallax
+  const startU = (strokeStart.x - cx) / r;
+  const isStraightCenterDiagonal =
+    Math.abs(bowX) < 12 &&
+    Math.abs(ftTurnRad) < 0.14 &&
+    Math.abs(startU) < 0.3 &&
+    Math.abs(chordAngleRad) > 0.16;
+  const contactSpinWeight = isStraightCenterDiagonal ? 0.15 : 1.0;
   // Right edge (u > 0) imparts left curl (< 0); left edge (u < 0) imparts right curl (> 0)
-  const rawCurve = -u * 0.95 + ftTurnRad * 0.65;
+  const contactCurve = -u * 0.92 * contactSpinWeight;
+  const rawCurve = bowCurve * 0.75 + ftCurve * 0.35 + contactCurve;
   const curve = Math.abs(rawCurve) < 0.12 ? 0 : clamp(rawCurve, -1.25, 1.25);
+
   const overcharged = safeHoldMs > BACKSWING_OVERCHARGE_MS;
   const loft = clamp(
     5.2 - v * 4.4 + (overcharged ? 3.2 : 0) - (midDwellMs > 145 ? 1.4 : 0),
     1.4,
     10.8
   );
+  const effectiveAimRad = chordAngleRad - bowCurve * 0.12;
   const aimOffset = clamp(
-    swingAngleRad / 0.64 - u * 0.18 + (midDwellMs > 155 ? (u >= 0 ? 0.28 : -0.28) : 0),
+    effectiveAimRad / 0.56 + (midDwellMs > 155 ? (u >= 0 ? 0.28 : -0.28) : 0),
     -1.15,
     1.15
   );
@@ -396,7 +438,7 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
 
   let contactGrade = 'CLEAN';
   if (
-    radial > 0.96 ||
+    radial > 1.02 ||
     midDwellMs > 155 ||
     impactSpeedPxS < 420 ||
     safeHoldMs > 860 ||
@@ -405,11 +447,11 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
     contactGrade = 'MISHIT';
   } else if (
     radial <= 0.72 &&
-    impactSpeedPxS >= 900 &&
-    followThrough >= 0.6 &&
-    midDwellMs <= 65 &&
+    impactSpeedPxS >= 780 &&
+    followThrough >= 0.55 &&
+    midDwellMs <= 75 &&
     safeHoldMs <= BACKSWING_OVERCHARGE_MS &&
-    quality >= 82
+    quality >= 78
   ) {
     contactGrade = 'PURE';
   }
@@ -520,8 +562,22 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
     }
   }
 
+  const isStrongUpward = dy <= -48;
+  const impactBounds =
+    shotStyle === 'IMPACT_STRIKE' ? normalizeBallBounds(options?.ballBounds) : null;
+  const ballHitDMin = impactBounds ? findClosestHitOnBounds(points, impactBounds).dMin : Infinity;
+  const touchesBallUpward = Boolean(
+    impactBounds && dy <= -32 && ballHitDMin <= 1.15 * impactBounds.r
+  );
+
   // 2a. PHANTOM_DRIBBLE via single horizontal zigzag stroke
-  if (bboxW >= 60 && bboxW >= bboxH * 0.85) {
+  if (
+    !isStrongUpward &&
+    !touchesBallUpward &&
+    bboxW >= 60 &&
+    bboxW >= bboxH * 1.45 &&
+    Math.abs(dy) <= bboxW * 0.65
+  ) {
     const sigLegs = extractHorizontalLegs(points).filter(
       (leg) => Math.abs(leg) >= ZIGZAG_LEG_MIN_PX
     );
@@ -536,7 +592,11 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
   }
 
   // 2b. PHANTOM_DRIBBLE via rapid opposite two-swipe within 420ms
-  const isHorizontalCut = Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.05;
+  const isHorizontalCut =
+    Math.abs(dx) >= 38 &&
+    Math.abs(dx) > Math.abs(dy) * 1.45 &&
+    dy > -60 &&
+    !touchesBallUpward;
   if (isHorizontalCut) {
     const dir = dx > 0 ? 1 : -1;
     if (
@@ -555,11 +615,9 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
 
   // 3. SHOOT: upward swipe classified per active shotStyle (evaluated before horizontal CUT)
   if (shotStyle === 'IMPACT_STRIKE') {
-    const bounds = normalizeBallBounds(options?.ballBounds);
-    const { dMin } = findClosestHitOnBounds(points, bounds);
     if (
       (dy <= -45 && Math.abs(dy) >= Math.abs(dx) * 0.42) ||
-      (dMin <= 1.25 * bounds.r && dy <= -24)
+      (ballHitDMin <= 1.25 * impactBounds.r && dy <= -24)
     ) {
       return analyzeImpactStroke(points, options?.ballBounds ?? null, options?.holdMs ?? 0);
     }
@@ -620,7 +678,7 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
     const hasRealTimestamps =
       Number.isFinite(start.t) && Number.isFinite(end.t) && end.t > start.t;
     const durationMs = hasRealTimestamps ? Math.max(40, end.t - start.t) : 160;
-    const distNorm = clamp((Math.abs(dx) - 42) / 150, 0.35, 1.35);
+    const distNorm = clamp((Math.abs(dx) - 38) / 150, 0.35, 1.35);
     const speedPxS = Math.abs(dx) / (durationMs / 1000);
     const speedBoost = clamp((speedPxS - 320) / 1400, -0.1, 0.25);
     const touchStrength = clamp(distNorm * 0.88 + speedBoost + 0.08, 0.35, 1.35);

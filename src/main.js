@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GameLoop } from './engine/GameLoop.js';
 import { GestureRecognizer, SHOT_STYLES } from './engine/GestureRecognizer.js';
 import { SoundEngine } from './engine/SoundEngine.js';
-import { PITCH, FIXED_SHOT_SPEED, PhysicsWorld } from './physics/PhysicsWorld.js';
+import { PITCH, FIXED_SHOT_SPEED, IMPACT_AIM_SHIFT_RAD, PhysicsWorld } from './physics/PhysicsWorld.js';
 import { AutoRunStriker } from './gameplay/AutoRunStriker.js';
 import { DefenderLineAI } from './gameplay/DefenderLineAI.js';
 import { ScoreComboManager, LeaderboardStore } from './gameplay/ScoreComboManager.js';
@@ -169,7 +169,10 @@ function syncPhysicsActors() {
     );
   }
   const gk = defenderLineAI.getGoalkeeper();
-  physics.syncGoalkeeperBody(gk.x, 1.0, gk.z, gk.blockWidth ?? 1.45, 1.95);
+  const gkDiving = Boolean(gk.reacting) && (gk.diveProgress ?? 0) >= 0.25;
+  const gkHeight = gkDiving ? 1.38 : 1.75;
+  const gkCenterY = gkDiving ? 0.72 : 0.88;
+  physics.syncGoalkeeperBody(gk.x, gkCenterY, gk.z, gk.blockWidth ?? 1.12, gkHeight);
 }
 
 function enrichBallTransform(bt) {
@@ -1327,7 +1330,7 @@ function setupNextFreeKickPracticeSpot() {
   isFreeKickRound = false;
   const rx = Math.round((-6 + Math.random() * 12) * 10) / 10;
   const rDist = Math.round((18 + Math.random() * 7) * 10) / 10;
-  const wallCount = rDist >= 22 ? 4 : 3;
+  const wallCount = 3;
   setupFreeKickScene({
     strikerX: rx,
     distance: rDist,
@@ -1672,7 +1675,8 @@ function handleGesture(g) {
     const fever = appMode !== 'SHOT_LAB' && appMode !== 'FREE_KICK' && score.inZone;
     const activeStyle = res.shotStyle || shotStyle;
     const styleShort = (SHOT_STYLE_META[activeStyle] || SHOT_STYLE_META.IMPACT_STRIKE).shortLabel;
-    const aimDeg = Math.round(aimOffset * (0.23 * 180 / Math.PI));
+    const aimShiftRad = activeStyle === 'IMPACT_STRIKE' ? IMPACT_AIM_SHIFT_RAD : 0.23;
+    const aimDeg = Math.round(aimOffset * (aimShiftRad * 180 / Math.PI));
     const curveText =
       Math.abs(shotCurve) < 0.05 ? 'STRAIGHT' : shotCurve > 0 ? 'RIGHT CURL' : 'LEFT CURL';
     const aimStr = `aim ${aimDeg > 0 ? '+' : ''}${aimDeg}°`;

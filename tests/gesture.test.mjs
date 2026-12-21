@@ -630,3 +630,68 @@ test('IMPACT_STRIKE slow center swipe returns MISHIT with honest quality <= 58',
   assert.ok(res.impact.quality <= 58, `expected quality <= 58, got ${res.impact.quality}`);
 });
 
+test('compact curved ")" and "(" swipes classify as SHOOT instead of PHANTOM_DRIBBLE', () => {
+  const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, holdMs: 0 };
+
+  // Compact ')' swipe bowing right (screen-right mid point) -> left curl (curve < 0)
+  const rightArc = [
+    ...makeTimedLine(BALL.cx, BALL.cy + 70, BALL.cx + 90, BALL.cy - 40, 6, 14, 0),
+    ...makeTimedLine(BALL.cx + 90, BALL.cy - 40, BALL.cx - 30, BALL.cy - 200, 6, 14, 84).slice(1),
+  ];
+  const rightArcRes = classifyStroke(rightArc, null, 1000, opts);
+  assert.equal(rightArcRes?.type, 'SHOOT', `expected SHOOT for ')' curve, got ${rightArcRes?.type}`);
+  assert.ok(rightArcRes.curve < -0.5, `expected strong left curl (< -0.5), got ${rightArcRes.curve}`);
+
+  // Compact '(' swipe bowing left (screen-left mid point) -> right curl (curve > 0)
+  const leftArc = [
+    ...makeTimedLine(BALL.cx, BALL.cy + 70, BALL.cx - 90, BALL.cy - 40, 6, 14, 0),
+    ...makeTimedLine(BALL.cx - 90, BALL.cy - 40, BALL.cx + 30, BALL.cy - 200, 6, 14, 84).slice(1),
+  ];
+  const leftArcRes = classifyStroke(leftArc, null, 1000, opts);
+  assert.equal(leftArcRes?.type, 'SHOOT', `expected SHOOT for '(' curve, got ${leftArcRes?.type}`);
+  assert.ok(leftArcRes.curve > 0.5, `expected strong right curl (> 0.5), got ${leftArcRes.curve}`);
+});
+
+test('diagonal upward shot right after opposite CUT classifies as SHOOT, not PHANTOM_DRIBBLE', () => {
+  const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, holdMs: 0 };
+  const lastCut = { direction: -1, time: 1000 };
+  const diagShot = makeTimedLine(BALL.cx, BALL.cy + 40, BALL.cx + 120, BALL.cy - 60, 8, 16, 1250);
+  const res = classifyStroke(diagShot, lastCut, 1250, opts);
+  assert.equal(res?.type, 'SHOOT', `expected SHOOT after CUT, got ${res?.type}`);
+});
+
+test('straight diagonal shot produces strong aimOffset and minimal parasitic curve', () => {
+  const stroke = makeTimedLine(BALL.cx, BALL.cy + 75, BALL.cx + 115, BALL.cy - 220, 12, 12);
+  const res = analyzeImpactStroke(stroke, BALL, 0);
+  assert.equal(res.type, 'SHOOT');
+  assert.ok(res.aimOffset > 0.45, `expected aimOffset > 0.45, got ${res.aimOffset}`);
+  assert.ok(Math.abs(res.curve) < 0.15, `expected minimal parasitic curve, got ${res.curve}`);
+});
+
+test('held-then-flicked stroke excludes hold pause from impactSpeedPxS and grades PURE or CLEAN', () => {
+  const heldFlick = [
+    { x: BALL.cx, y: BALL.cy + 65, t: 0 },
+    { x: BALL.cx, y: BALL.cy - 5, t: 415 }, // jumps 70px after 415ms backswing hold
+    { x: BALL.cx, y: BALL.cy - 55, t: 433 },
+    { x: BALL.cx, y: BALL.cy - 110, t: 451 },
+    { x: BALL.cx, y: BALL.cy - 165, t: 469 },
+  ];
+  const res = analyzeImpactStroke(heldFlick, BALL, 415);
+  assert.ok(
+    res.impact.impactSpeedPxS > 1200,
+    `expected fast impactSpeedPxS > 1200, got ${res.impact.impactSpeedPxS}`
+  );
+  assert.ok(
+    res.contactGrade === 'PURE' || res.contactGrade === 'CLEAN',
+    `expected PURE or CLEAN after clean hold-flick, got ${res.contactGrade}`
+  );
+});
+
+test('swipe starting just below the ball through center keeps v near 0, loft < 6, and grades PURE', () => {
+  const belowStart = makeTimedLine(BALL.cx, BALL.cy + BALL.r * 1.05, BALL.cx, BALL.cy - 150, 12, 12);
+  const res = analyzeImpactStroke(belowStart, BALL, 0);
+  assert.ok(Math.abs(res.impact.v) < 0.05, `expected |v| < 0.05, got ${res.impact.v}`);
+  assert.ok(res.loft < 6.0, `expected loft < 6.0, got ${res.loft}`);
+  assert.equal(res.contactGrade, 'PURE');
+});
+

@@ -8,6 +8,7 @@ import {
   GROUP_GK,
   PhysicsWorld,
 } from '../src/physics/PhysicsWorld.js';
+import { DefenderLineAI } from '../src/gameplay/DefenderLineAI.js';
 
 function stepUntil(pw, maxSteps, dt, predicate) {
   const allEvents = [];
@@ -474,6 +475,71 @@ test('syncDefenderBody baseY raises collider so low balls pass underneath and hi
   const blocked = jumpEvents.find((e) => e.type === 'blocked');
   assert.ok(blocked, `high ball should hit jumped wall (events: ${JSON.stringify(jumpEvents)})`);
   assert.equal(blocked.defenderId, 'wall-1');
+});
+
+test('end-to-end GK duel balances saves on center/mishit shots vs goals on corners, banana curls, and free kicks', () => {
+  const simulateDuel = ({ mode, strikerX = 0, distance = 20, aimOffset = 0, curve = 0, speed = 27, loft = 5.2 }) => {
+    const pw = new PhysicsWorld();
+    const ai = new DefenderLineAI(PITCH);
+    const origin = { x: strikerX, y: 0, z: PITCH.goalZ + distance };
+    const spawned =
+      mode === 'FREE_KICK'
+        ? ai.spawnFreeKick({ strikerX, distance, wallCount: 3 })
+        : ai.spawnShotLab({ strikerX, distance, defenderMode: 'NONE' });
+    const aimYaw = Math.atan2(strikerX - spawned.goalkeeper.x * 0.3, Math.max(4.5, distance));
+    pw.resetRun(spawned.defenders);
+    pw.shootWithImpact(origin, { speed, loft, curve, aimYaw, aimOffset, contactGrade: 'CLEAN' });
+    ai.onShotFired(origin.x, origin.z, curve, speed, aimYaw, aimOffset);
+
+    const strikerState = {
+      x: origin.x,
+      z: origin.z,
+      hasShot: true,
+      skill: 'NONE',
+      elapsed: 1,
+      lastSkillTime: -99,
+      lastSkillType: 'NONE',
+    };
+
+    let outcome = null;
+    for (let i = 0; i < 180; i++) {
+      ai.update(1 / 60, strikerState, true, pw.getBallTransform().pos);
+      for (const d of ai.getDefenders()) {
+        pw.syncDefenderBody(d.id, d.x, d.z, 0.62, 1.85, d.active && !d.beaten && d.stunTimer <= 0, d.y ?? 0);
+      }
+      const gk = ai.getGoalkeeper();
+      const gkDiving = Boolean(gk.reacting) && (gk.diveProgress ?? 0) >= 0.25;
+      pw.syncGoalkeeperBody(gk.x, gkDiving ? 0.72 : 0.88, gk.z, gk.blockWidth ?? 1.12, gkDiving ? 1.38 : 1.75);
+
+      const events = pw.step(1 / 60);
+      const terminal = events.find((e) => e.type === 'goal' || e.type === 'saved' || e.type === 'blocked' || e.type === 'wide' || e.type === 'post_miss');
+      if (terminal) {
+        outcome = terminal;
+        break;
+      }
+    }
+    return outcome;
+  };
+
+  // 1. Straight center shot from 20m -> SAVED
+  const centerRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0, curve: 0, speed: 27 });
+  assert.equal(centerRes?.type, 'saved', `expected straight center shot saved, got ${JSON.stringify(centerRes)}`);
+
+  // 2. Diagonal corner shot from 20m -> GOAL
+  const cornerRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0.62, curve: 0, speed: 28 });
+  assert.equal(cornerRes?.type, 'goal', `expected diagonal corner shot goal, got ${JSON.stringify(cornerRes)}`);
+
+  // 3. Banana curve shot from 20m -> GOAL
+  const curveRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0, curve: -0.85, speed: 27 });
+  assert.equal(curveRes?.type, 'goal', `expected banana curve shot goal, got ${JSON.stringify(curveRes)}`);
+
+  // 4. Free Kick bending right-to-left around wall/GK -> GOAL
+  const fkRes = simulateDuel({ mode: 'FREE_KICK', strikerX: -2.5, distance: 21, aimOffset: 0.60, curve: -0.85, loft: 6.8, speed: 27 });
+  assert.equal(fkRes?.type, 'goal', `expected free kick curl goal, got ${JSON.stringify(fkRes)}`);
+
+  // 5. Weak mishit from 20m -> SAVED
+  const weakRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0.35, curve: 0, speed: 17 });
+  assert.equal(weakRes?.type, 'saved', `expected weak mishit saved, got ${JSON.stringify(weakRes)}`);
 });
 
 
