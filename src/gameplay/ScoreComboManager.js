@@ -9,6 +9,7 @@ export const SCORE_TABLE = {
   CURVE_GOAL: 250,
   TOP_CORNER: 300,
   POST_AND_IN: 400,
+  FREE_KICK_BASE: 1200,
 };
 
 const LEADERBOARD_KEY = 'striker_pov_leaderboard_v1';
@@ -299,6 +300,64 @@ export class ScoreComboManager {
       hearts: this.hearts,
       wave: this.wave,
       score: this.score,
+      beatRecordNow,
+    };
+  }
+
+  recordFreeKickGoal({
+    distance = 21,
+    curve = 0,
+    topCorner = false,
+    postAndIn = false,
+    contactGrade = 'CLEAN',
+  } = {}) {
+    const safeDist = Math.max(0, Number(distance) || 0);
+    const breakdown = [{ label: 'FREE_KICK_BASE', points: SCORE_TABLE.FREE_KICK_BASE }];
+    let points = SCORE_TABLE.FREE_KICK_BASE;
+
+    const curveBonus = Math.abs(curve) > 0.2 ? 300 : 0;
+    if (curveBonus > 0) {
+      points += curveBonus;
+      breakdown.push({ label: 'CURVE_GOAL', points: curveBonus });
+    }
+
+    if (topCorner) {
+      points += 350;
+      breakdown.push({ label: 'TOP_CORNER', points: 350 });
+    }
+
+    if (postAndIn) {
+      points += 400;
+      breakdown.push({ label: 'POST_AND_IN', points: 400 });
+    }
+
+    if (contactGrade === 'PURE') {
+      points += 300;
+      breakdown.push({ label: 'PURE_STRIKE', points: 300 });
+    }
+
+    const longRange = safeDist > 22 ? Math.round((safeDist - 22) * 30) : 0;
+    if (longRange > 0) {
+      points += longRange;
+      breakdown.push({ label: 'LONG_RANGE', points: longRange });
+    }
+
+    this.score += points;
+    this.goalsScored += 1;
+    this.longestGoal = Math.max(this.longestGoal, Math.round(safeDist * 10) / 10);
+
+    let healedHeart = false;
+    if (this.hearts < this.maxHearts) {
+      this.hearts += 1;
+      healedHeart = true;
+    }
+
+    const beatRecordNow = this._checkBeatRecordNow();
+
+    return {
+      points,
+      breakdown,
+      healedHeart,
       beatRecordNow,
     };
   }

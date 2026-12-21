@@ -19,6 +19,7 @@ export const FIXED_SHOT_LOFT = 5.6;    // Locked upward velocity (m/s)
 export const BASE_GRAVITY = -12.5;     // Arcade gravity (m/s^2)
 export const LAUNCH_OFFSET_RAD = 0.08; // Initial opposite offset for banana kick
 export const MAX_AIM_SHIFT_RAD = 0.23; // Max lateral aim shift at |aimOffset| = 1
+export const IMPACT_AIM_SHIFT_RAD = 0.27; // Wider aim shift for IMPACT_STRIKE shots
 export const MAGNUS_ACCEL = 18.0;      // Lateral acceleration at curve=1, full speed
 
 // Collision bitmasks
@@ -110,6 +111,10 @@ export class PhysicsWorld {
     this.shotCurve = 0;
     this.shotAimOffset = 0;
     this.shotDistance = 0;
+    this.shotContactGrade = null;
+    this.shotSpeed = FIXED_SHOT_SPEED;
+    this.shotLoft = FIXED_SHOT_LOFT;
+    this.shotImpact = null;
     this.feverBoost = false;
     this.flightTime = 0;
 
@@ -350,7 +355,7 @@ export class PhysicsWorld {
       this.shotCurve *
       MAGNUS_ACCEL *
       (this.feverBoost ? 1.35 : 1.0) *
-      (speedXZ / FIXED_SHOT_SPEED) *
+      Math.min(1.3, speedXZ / FIXED_SHOT_SPEED) *
       BALL_MASS *
       this.modifiers.curveScale;
 
@@ -407,7 +412,8 @@ export class PhysicsWorld {
         def.z ?? 0,
         def.radius ?? 0.62,
         def.height ?? 1.85,
-        def.active !== false
+        def.active !== false,
+        def.baseY ?? 0
       );
     }
 
@@ -436,6 +442,10 @@ export class PhysicsWorld {
     this.shotCurve = 0;
     this.shotAimOffset = 0;
     this.shotDistance = 0;
+    this.shotContactGrade = null;
+    this.shotSpeed = FIXED_SHOT_SPEED;
+    this.shotLoft = FIXED_SHOT_LOFT;
+    this.shotImpact = null;
     this.feverBoost = false;
     this.flightTime = 0;
     this._lastPostTime = -1;
@@ -498,6 +508,10 @@ export class PhysicsWorld {
     this.hitPost = false;
     this.shotCurve = safeCurve;
     this.shotAimOffset = safeAimOffset;
+    this.shotContactGrade = null;
+    this.shotSpeed = FIXED_SHOT_SPEED;
+    this.shotLoft = FIXED_SHOT_LOFT;
+    this.shotImpact = null;
     this.feverBoost = Boolean(feverBoost);
     this.shotDistance = Math.hypot(originPos.x, Math.max(0, originPos.z - PITCH.goalZ));
     this.flightTime = 0;
@@ -526,9 +540,71 @@ export class PhysicsWorld {
   }
 
   /**
+   * Launches a variable-speed/loft/spin impact strike produced by IMPACT_STRIKE analysis.
+   */
+  shootWithImpact(originPos, params = {}) {
+    const {
+      speed = FIXED_SHOT_SPEED,
+      loft = FIXED_SHOT_LOFT,
+      curve = 0,
+      aimYaw = 0,
+      aimOffset = 0,
+      contactGrade = 'CLEAN',
+      feverBoost = false,
+      impact = null,
+    } = params;
+
+    const safeYaw = Number.isFinite(aimYaw) ? aimYaw : 0;
+    const safeSpeed = clamp(Number.isFinite(speed) ? speed : FIXED_SHOT_SPEED, 5.0, 36.0);
+    const safeLoft = clamp(Number.isFinite(loft) ? loft : FIXED_SHOT_LOFT, 1.0, 11.5);
+    const safeCurve = clamp(Number.isFinite(curve) ? curve : 0, -1.25, 1.25);
+    const safeAimOffset = clamp(Number.isFinite(aimOffset) ? aimOffset : 0, -1.15, 1.15);
+
+    // Positive aimOffset = screen-right = negative yaw in Three.js Y-up
+    const aimedYaw = safeYaw - safeAimOffset * IMPACT_AIM_SHIFT_RAD;
+    const fwdX = -Math.sin(aimedYaw);
+    const fwdZ = -Math.cos(aimedYaw);
+
+    this.inFlight = true;
+    this.resolved = false;
+    this.hitPost = false;
+    this.shotCurve = safeCurve;
+    this.shotAimOffset = safeAimOffset;
+    this.shotContactGrade = contactGrade;
+    this.shotSpeed = safeSpeed;
+    this.shotLoft = safeLoft;
+    this.shotImpact = impact;
+    this.feverBoost = Boolean(feverBoost);
+    this.shotDistance = Math.hypot(originPos.x, Math.max(0, originPos.z - PITCH.goalZ));
+    this.flightTime = 0;
+    this._lastPostTime = -1;
+    this._pendingEvents = [];
+
+    this.ballBody.collisionFilterMask = GROUP_ENV | GROUP_DEFENDER | GROUP_GK;
+    this.ballBody.position.set(
+      originPos.x + fwdX * 0.9,
+      PITCH.ballRadius + 0.06,
+      originPos.z + fwdZ * 0.9
+    );
+    this.ballBody.force.set(0, 0, 0);
+    this.ballBody.torque.set(0, 0, 0);
+
+    const launchYaw = aimedYaw + safeCurve * 0.068;
+    const vx = -Math.sin(launchYaw) * safeSpeed;
+    const vy = safeLoft;
+    const vz = -Math.cos(launchYaw) * safeSpeed;
+
+    this.ballBody.velocity.set(vx, vy, vz);
+    this.ballBody.angularVelocity.set((safeLoft - 5.2) * 2.4, -safeCurve * 18, 0);
+    this.ballBody.updateAABB();
+    this.ballBody.wakeUp();
+  }
+
+  /**
    * Creates or updates a kinematic defender collider. Uses >=0.90m Z depth to prevent tunneling.
    */
-  syncDefenderBody(id, x, z, radius = 0.62, height = 1.85, active = true) {
+  syncDefenderBody(id, x, z, radius = 0.62, height = 1.85, active = true, baseY = 0) {
+    const safeBaseY = Number.isFinite(baseY) ? baseY : 0;
     const width = radius * 2.05;
     const depth = 0.9;
 
@@ -561,7 +637,7 @@ export class PhysicsWorld {
       entry.body.collisionFilterGroup = 0;
       entry.body.collisionFilterMask = 0;
     } else {
-      entry.body.position.set(x, height / 2, z);
+      entry.body.position.set(x, safeBaseY + height / 2, z);
       entry.body.collisionFilterGroup = GROUP_DEFENDER;
       entry.body.collisionFilterMask = GROUP_BALL;
     }
@@ -630,6 +706,9 @@ export class PhysicsWorld {
             distance: this.shotDistance,
             curve: this.shotCurve,
             aimOffset: this.shotAimOffset,
+            contactGrade: this.shotContactGrade,
+            speed: this.shotSpeed,
+            loft: this.shotLoft,
             topCorner,
             postAndIn: this.hitPost,
             impactX,
@@ -648,6 +727,9 @@ export class PhysicsWorld {
           type: 'post_miss',
           missCm: this._computeMissCm(p.x, p.y),
         });
+      } else if (this.shotContactGrade === 'WHIFF' && this.flightTime > 1.05) {
+        this.resolved = true;
+        events.push({ type: 'whiff' });
       } else if (this.flightTime > MAX_FLIGHT_TIME_S) {
         this.resolved = true;
         events.push({

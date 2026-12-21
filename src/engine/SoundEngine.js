@@ -375,4 +375,133 @@ export class SoundEngine {
       osc.stop(now + 0.58);
     });
   }
+
+  /**
+   * Layered deep sub-bass punch + crisp harmonic crack for sweet-spot PURE strikes.
+   */
+  playPureStrike() {
+    if (!this._ready()) return;
+
+    const now = this.ctx.currentTime;
+
+    // 1. Deep sub-bass chest thump
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(148, now);
+    subOsc.frequency.exponentialRampToValueAtTime(34, now + 0.19);
+    subGain.gain.setValueAtTime(0.42, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    subOsc.connect(subGain);
+    subGain.connect(this.ctx.destination);
+    subOsc.start(now);
+    subOsc.stop(now + 0.22);
+
+    // 2. Punchy mid body transient
+    const bodyOsc = this.ctx.createOscillator();
+    const bodyGain = this.ctx.createGain();
+    bodyOsc.type = 'triangle';
+    bodyOsc.frequency.setValueAtTime(260, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(64, now + 0.11);
+    bodyGain.gain.setValueAtTime(0.28, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(this.ctx.destination);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.13);
+
+    // 3. Crisp harmonic crack + leather snap
+    [760, 1520].forEach((freq, idx) => {
+      const crackOsc = this.ctx.createOscillator();
+      const crackGain = this.ctx.createGain();
+      crackOsc.type = idx === 0 ? 'triangle' : 'sine';
+      crackOsc.frequency.setValueAtTime(freq, now);
+      crackOsc.frequency.exponentialRampToValueAtTime(freq * 0.42, now + 0.065);
+      crackGain.gain.setValueAtTime(idx === 0 ? 0.14 : 0.085, now);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      crackOsc.connect(crackGain);
+      crackGain.connect(this.ctx.destination);
+      crackOsc.start(now);
+      crackOsc.stop(now + 0.08);
+    });
+
+    const snap = this.ctx.createBufferSource();
+    snap.buffer = this._createNoiseBuffer(0.065);
+    const snapFilter = this.ctx.createBiquadFilter();
+    snapFilter.type = 'bandpass';
+    snapFilter.frequency.setValueAtTime(2400, now);
+    snapFilter.Q.setValueAtTime(1.1, now);
+    const snapGain = this.ctx.createGain();
+    snapGain.gain.setValueAtTime(0.26, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    snap.connect(snapFilter);
+    snapFilter.connect(snapGain);
+    snapGain.connect(this.ctx.destination);
+    snap.start(now);
+  }
+
+  /**
+   * Flat dull scuff thud for off-center or mistimed mishits.
+   */
+  playMishit() {
+    if (!this._ready()) return;
+
+    const now = this.ctx.currentTime;
+
+    const thud = this.ctx.createOscillator();
+    const thudGain = this.ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(104, now);
+    thud.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+    thudGain.gain.setValueAtTime(0.24, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    thud.connect(thudGain);
+    thudGain.connect(this.ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.13);
+
+    const scuff = this.ctx.createBufferSource();
+    scuff.buffer = this._createNoiseBuffer(0.11);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(230, now + 0.1);
+    filter.Q.setValueAtTime(0.9, now);
+    const sGain = this.ctx.createGain();
+    sGain.gain.setValueAtTime(0.18, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
+    scuff.connect(filter);
+    filter.connect(sGain);
+    sGain.connect(this.ctx.destination);
+    scuff.start(now);
+  }
+
+  /**
+   * Hollow air-whoosh swoosh (low-to-high-to-low bandpass noise) for whiffed swings.
+   */
+  playWhiff() {
+    if (!this._ready()) return;
+
+    const now = this.ctx.currentTime;
+    const dur = 0.24;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this._createNoiseBuffer(dur);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(2.0, now);
+    filter.frequency.setValueAtTime(260, now);
+    filter.frequency.exponentialRampToValueAtTime(1380, now + dur * 0.44);
+    filter.frequency.exponentialRampToValueAtTime(240, now + dur);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + dur * 0.42);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    noise.start(now);
+  }
 }

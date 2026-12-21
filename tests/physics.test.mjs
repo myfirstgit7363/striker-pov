@@ -8,6 +8,7 @@ import {
   GROUP_GK,
   PhysicsWorld,
 } from '../src/physics/PhysicsWorld.js';
+import { DefenderLineAI } from '../src/gameplay/DefenderLineAI.js';
 
 function stepUntil(pw, maxSteps, dt, predicate) {
   const allEvents = [];
@@ -328,4 +329,217 @@ test('aimOffset shifts straight shot laterally and is reported in goal meta', ()
   pwLeft.resetRun([]);
   assert.equal(pwLeft.shotAimOffset, 0);
 });
+
+test('shootWithImpact launches at custom speed/loft and bends left/right on curve', () => {
+  const pwLow = new PhysicsWorld();
+  pwLow.resetRun([]);
+  pwLow.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 33.5, loft: 2.2, curve: 0, contactGrade: 'PURE' }
+  );
+  const lowTf = pwLow.getBallTransform();
+  assert.equal(lowTf.inFlight, true);
+  assert.ok(
+    Math.abs(Math.hypot(lowTf.vel.x, lowTf.vel.z) - 33.5) < 0.05,
+    `expected horizontal speed ~33.5, got ${Math.hypot(lowTf.vel.x, lowTf.vel.z)}`
+  );
+  assert.ok(Math.abs(lowTf.vel.y - 2.2) < 1e-6, `expected loft 2.2, got ${lowTf.vel.y}`);
+  assert.ok(pwLow.ballBody.angularVelocity.x < 0, 'driven shot should spin forward (topspin)');
+
+  const pwHigh = new PhysicsWorld();
+  pwHigh.resetRun([]);
+  pwHigh.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 18.0, loft: 9.2, curve: 0, contactGrade: 'CLEAN' }
+  );
+  const highTf = pwHigh.getBallTransform();
+  assert.ok(Math.abs(Math.hypot(highTf.vel.x, highTf.vel.z) - 18.0) < 0.05);
+  assert.ok(Math.abs(highTf.vel.y - 9.2) < 1e-6);
+  assert.ok(pwHigh.ballBody.angularVelocity.x > 0, 'chip shot should carry backspin');
+
+  // Step both and verify chip climbs higher than low driven shot
+  for (let i = 0; i < 20; i++) {
+    pwLow.step(1 / 60);
+    pwHigh.step(1 / 60);
+  }
+  assert.ok(
+    pwHigh.getBallTransform().pos.y > pwLow.getBallTransform().pos.y + 1.5,
+    'high chip should climb well above low driven strike'
+  );
+
+  // Curve bends left (negative) vs right (positive)
+  const shootCurve = (curve) => {
+    const pw = new PhysicsWorld();
+    pw.resetRun([]);
+    pw.shootWithImpact({ x: 0, y: 0, z: -14 }, { speed: 29, loft: 5.2, curve, contactGrade: 'PURE' });
+    for (let i = 0; i < 36; i++) pw.step(1 / 60);
+    return pw.getBallTransform().pos.x;
+  };
+  const straightX = shootCurve(0);
+  const leftX = shootCurve(-0.9);
+  const rightX = shootCurve(0.9);
+  assert.ok(leftX < straightX - 1.0, `left curve should bend left: ${leftX} vs ${straightX}`);
+  assert.ok(rightX > straightX + 1.0, `right curve should bend right: ${rightX} vs ${straightX}`);
+});
+
+test('shootWithImpact includes contactGrade, speed, and loft in goal.meta and resets cleanly', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  pw.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 30.2, loft: 4.8, curve: 0, contactGrade: 'PURE', aimOffset: 0.1 }
+  );
+
+  const events = stepUntil(pw, 120, 1 / 60, (ev) => ev.some((e) => e.type === 'goal'));
+  const goal = events.find((e) => e.type === 'goal');
+  assert.ok(goal, 'impact strike should score');
+  assert.equal(goal.meta.contactGrade, 'PURE');
+  assert.equal(goal.meta.speed, 30.2);
+  assert.equal(goal.meta.loft, 4.8);
+  assert.equal(goal.meta.aimOffset, 0.1);
+
+  pw.resetRun([]);
+  assert.equal(pw.shotContactGrade, null);
+  assert.equal(pw.shotSpeed, FIXED_SHOT_SPEED);
+});
+
+test('shootWithImpact emits whiff event quickly for WHIFF strikes', () => {
+  const pw = new PhysicsWorld();
+  pw.resetRun([]);
+  pw.shootWithImpact(
+    { x: 0, y: 0, z: -14 },
+    { speed: 5.5, loft: 1.3, curve: 0, contactGrade: 'WHIFF' }
+  );
+
+  const events = stepUntil(pw, 90, 1 / 60, (ev) => ev.some((e) => e.type === 'whiff'));
+  assert.equal(events.some((e) => e.type === 'whiff'), true, 'WHIFF strike should emit whiff event');
+  assert.ok(
+    pw.flightTime > 1.05 && pw.flightTime < 1.25,
+    `expected fast whiff resolution around ~1.05s, got ${pw.flightTime}`
+  );
+  assert.equal(events.some((e) => e.type === 'goal' || e.type === 'wide'), false);
+});
+
+test('syncDefenderBody baseY raises collider so low balls pass underneath and high balls hit jumped wall', () => {
+  const height = 1.85;
+  const jumpY = 0.68;
+
+  // Verify exact collider center Y and NaN fallback
+  const pw = new PhysicsWorld();
+  pw.resetRun([{ id: 'wall-1', x: 0, z: -22, radius: 0.62, height, active: true, baseY: jumpY }]);
+  assert.ok(
+    Math.abs(pw.defenderBodies.get('wall-1').body.position.y - (jumpY + height / 2)) < 1e-6,
+    'resetRun should forward baseY to syncDefenderBody'
+  );
+  pw.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, NaN);
+  assert.ok(
+    Math.abs(pw.defenderBodies.get('wall-1').body.position.y - height / 2) < 1e-6,
+    'non-finite baseY should fall back to 0'
+  );
+
+  // Case 1: Low rolling ball passes cleanly underneath jumped wall (bottom at 0.68m, ball top at 0.68m)
+  pw.resetRun([]);
+  pw.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, jumpY);
+  pw.inFlight = true;
+  pw.ballBody.collisionFilterMask = pw.ballBody.collisionFilterMask | GROUP_DEFENDER;
+  pw.ballBody.position.set(0, PITCH.ballRadius, -18);
+  pw.ballBody.velocity.set(0, 0, -25);
+  pw.ballBody.updateAABB();
+  const underEvents = stepUntil(pw, 90, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'blocked' || e.type === 'goal')
+  );
+  assert.equal(underEvents.some((e) => e.type === 'blocked'), false, 'low ball should pass under jumped wall');
+  assert.equal(underEvents.some((e) => e.type === 'goal'), true, 'low ball should score underneath jumped wall');
+
+  // Case 2: High ball clears grounded wall (baseY = 0, top = 1.85m)...
+  const pwGround = new PhysicsWorld();
+  pwGround.resetRun([]);
+  pwGround.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, 0);
+  pwGround.shootWithImpact({ x: 0, y: 0, z: -14 }, { speed: 25, loft: 9.0, curve: 0, contactGrade: 'PURE' });
+  const groundEvents = stepUntil(pwGround, 120, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'blocked' || e.type === 'goal' || e.type === 'wide')
+  );
+  assert.equal(groundEvents.some((e) => e.type === 'blocked'), false, 'high ball should clear grounded wall');
+
+  // ...but is physically BLOCKED by the jumped wall (baseY = 0.68, top = 2.53m)
+  const pwJump = new PhysicsWorld();
+  pwJump.resetRun([]);
+  pwJump.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, jumpY);
+  assert.ok(
+    Math.abs(pwJump.defenderBodies.get('wall-1').body.position.y - (jumpY + height / 2)) < 1e-6
+  );
+  pwJump.shootWithImpact({ x: 0, y: 0, z: -14 }, { speed: 25, loft: 9.0, curve: 0, contactGrade: 'PURE' });
+  const jumpEvents = stepUntil(pwJump, 120, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'blocked' || e.type === 'goal' || e.type === 'wide')
+  );
+  const blocked = jumpEvents.find((e) => e.type === 'blocked');
+  assert.ok(blocked, `high ball should hit jumped wall (events: ${JSON.stringify(jumpEvents)})`);
+  assert.equal(blocked.defenderId, 'wall-1');
+});
+
+test('end-to-end GK duel balances saves on center/mishit shots vs goals on corners, banana curls, and free kicks', () => {
+  const simulateDuel = ({ mode, strikerX = 0, distance = 20, aimOffset = 0, curve = 0, speed = 27, loft = 5.2 }) => {
+    const pw = new PhysicsWorld();
+    const ai = new DefenderLineAI(PITCH);
+    const origin = { x: strikerX, y: 0, z: PITCH.goalZ + distance };
+    const spawned =
+      mode === 'FREE_KICK'
+        ? ai.spawnFreeKick({ strikerX, distance, wallCount: 3 })
+        : ai.spawnShotLab({ strikerX, distance, defenderMode: 'NONE' });
+    const aimYaw = Math.atan2(strikerX - spawned.goalkeeper.x * 0.3, Math.max(4.5, distance));
+    pw.resetRun(spawned.defenders);
+    pw.shootWithImpact(origin, { speed, loft, curve, aimYaw, aimOffset, contactGrade: 'CLEAN' });
+    ai.onShotFired(origin.x, origin.z, curve, speed, aimYaw, aimOffset);
+
+    const strikerState = {
+      x: origin.x,
+      z: origin.z,
+      hasShot: true,
+      skill: 'NONE',
+      elapsed: 1,
+      lastSkillTime: -99,
+      lastSkillType: 'NONE',
+    };
+
+    let outcome = null;
+    for (let i = 0; i < 180; i++) {
+      ai.update(1 / 60, strikerState, true, pw.getBallTransform().pos);
+      for (const d of ai.getDefenders()) {
+        pw.syncDefenderBody(d.id, d.x, d.z, 0.62, 1.85, d.active && !d.beaten && d.stunTimer <= 0, d.y ?? 0);
+      }
+      const gk = ai.getGoalkeeper();
+      const gkDiving = Boolean(gk.reacting) && (gk.diveProgress ?? 0) >= 0.25;
+      pw.syncGoalkeeperBody(gk.x, gkDiving ? 0.72 : 0.88, gk.z, gk.blockWidth ?? 1.12, gkDiving ? 1.38 : 1.75);
+
+      const events = pw.step(1 / 60);
+      const terminal = events.find((e) => e.type === 'goal' || e.type === 'saved' || e.type === 'blocked' || e.type === 'wide' || e.type === 'post_miss');
+      if (terminal) {
+        outcome = terminal;
+        break;
+      }
+    }
+    return outcome;
+  };
+
+  // 1. Straight center shot from 20m -> SAVED
+  const centerRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0, curve: 0, speed: 27 });
+  assert.equal(centerRes?.type, 'saved', `expected straight center shot saved, got ${JSON.stringify(centerRes)}`);
+
+  // 2. Diagonal corner shot from 20m -> GOAL
+  const cornerRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0.62, curve: 0, speed: 28 });
+  assert.equal(cornerRes?.type, 'goal', `expected diagonal corner shot goal, got ${JSON.stringify(cornerRes)}`);
+
+  // 3. Banana curve shot from 20m -> GOAL
+  const curveRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0, curve: -0.85, speed: 27 });
+  assert.equal(curveRes?.type, 'goal', `expected banana curve shot goal, got ${JSON.stringify(curveRes)}`);
+
+  // 4. Free Kick bending right-to-left around wall/GK -> GOAL
+  const fkRes = simulateDuel({ mode: 'FREE_KICK', strikerX: -2.5, distance: 21, aimOffset: 0.60, curve: -0.85, loft: 6.8, speed: 27 });
+  assert.equal(fkRes?.type, 'goal', `expected free kick curl goal, got ${JSON.stringify(fkRes)}`);
+
+  // 5. Weak mishit from 20m -> SAVED
+  const weakRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0.35, curve: 0, speed: 17 });
+  assert.equal(weakRes?.type, 'saved', `expected weak mishit saved, got ${JSON.stringify(weakRes)}`);
+});
+
 

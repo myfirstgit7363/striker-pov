@@ -34,10 +34,15 @@ export class AutoRunStriker {
     this.elapsed = 0;
     this.facingYaw = 0;
     this.shotLabStationary = false;
+    this.isCharging = false;
+    this.touchStrength = 0.65;
+    this.isHeavyTouch = false;
+    this.ballExposedTimer = 0;
   }
 
   setupShotLabSpot({ x = 0, distance = 20, gkX = 0 } = {}) {
     this.shotLabStationary = true;
+    this.isCharging = false;
     this.hasShot = false;
     this.x = clamp(Number.isFinite(x) ? x : 0, -8.5, 8.5);
     this.targetX = this.x;
@@ -54,8 +59,22 @@ export class AutoRunStriker {
     this.lastSkillTime = -99;
     this.lastSkillType = 'NONE';
     this.elapsed = 0;
+    this.touchStrength = 0.65;
+    this.isHeavyTouch = false;
+    this.ballExposedTimer = 0;
     const goalTargetX = clamp((Number.isFinite(gkX) ? gkX : 0) * 0.3, -1.8, 1.8);
     this.facingYaw = Math.atan2(this.x - goalTargetX, Math.max(4.5, this.z - this.pitch.goalZ));
+  }
+
+  setupFreeKickSpot({ x = -2.5, distance = 21, gkX = 1.45 } = {}) {
+    const safeX = clamp(Number.isFinite(x) ? x : -2.5, -7.0, 7.0);
+    const safeDistance = clamp(
+      Number.isFinite(distance) ? distance : 21,
+      14,
+      this.pitch.startZ - this.pitch.goalZ
+    );
+    const safeGkX = Number.isFinite(gkX) ? gkX : 1.45;
+    this.setupShotLabSpot({ x: safeX, distance: safeDistance, gkX: safeGkX });
   }
 
   triggerGesture(gesture, defenderLineAI = null) {
@@ -66,14 +85,30 @@ export class AutoRunStriker {
     switch (gesture.type) {
       case 'CUT': {
         const dir = normalizeDir(gesture.direction ?? 1);
-        this.targetX = clamp(this.x + dir * 3.1, -8.5, 8.5);
+        const touchStrength = clamp(
+          Number.isFinite(gesture.touchStrength) ? gesture.touchStrength : 0.65,
+          0.35,
+          1.35
+        );
+        const isHeavy = Boolean(gesture.isHeavyTouch) || touchStrength >= 0.92;
+        const shift = 1.45 + touchStrength * 2.35;
+        this.targetX = clamp(this.x + dir * shift, -8.5, 8.5);
         this.skill = 'CUT';
-        this.skillDuration = 0.28;
-        this.skillTimer = 0.28;
+        this.skillDuration = isHeavy ? 0.38 : 0.24;
+        this.skillTimer = this.skillDuration;
         this.skillDir = dir;
+        this.touchStrength = touchStrength;
+        this.isHeavyTouch = isHeavy;
+        this.ballExposedTimer = isHeavy ? 0.42 : 0;
         this.lastSkillTime = this.elapsed;
         this.lastSkillType = 'CUT';
-        return { accepted: true, skill: 'CUT', stunnedIds: [] };
+        return {
+          accepted: true,
+          skill: 'CUT',
+          isHeavyTouch: isHeavy,
+          touchStrength,
+          stunnedIds: [],
+        };
       }
       case 'MARSEILLE_TURN': {
         const spinDir = normalizeDir(gesture.spinDir ?? gesture.direction ?? 1);
@@ -102,11 +137,14 @@ export class AutoRunStriker {
       }
       case 'SHOOT': {
         this.hasShot = true;
+        this.isCharging = false;
         this.vx = 0;
         this.vz = 0;
         this.skill = 'NONE';
         this.skillTimer = 0;
         this.skillDuration = 0;
+        this.isHeavyTouch = false;
+        this.ballExposedTimer = 0;
         return {
           accepted: true,
           skill: 'SHOOT',
@@ -115,6 +153,10 @@ export class AutoRunStriker {
           aimYaw: this.facingYaw,
           aimOffset: gesture.aimOffset ?? 0,
           shotStyle: gesture.shotStyle ?? 'ANGLE_CURL',
+          speed: gesture.speed,
+          loft: gesture.loft,
+          contactGrade: gesture.contactGrade,
+          impact: gesture.impact ?? null,
           originPos: { x: this.x, y: 0, z: this.z },
         };
       }
@@ -123,10 +165,11 @@ export class AutoRunStriker {
     }
   }
 
-  update(dt, gkX = 0) {
+  update(dt, gkX = 0, isCharging = false) {
     if (dt <= 0) return;
 
     this.elapsed += dt;
+    this.isCharging = Boolean(isCharging) && !this.hasShot;
     if (this.hasShot) {
       this.vx = 0;
       this.vz = 0;
@@ -144,7 +187,10 @@ export class AutoRunStriker {
         speedFactor = 0.8;
       }
 
-      const forwardSpeed = this.baseSpeed * speedFactor;
+      let forwardSpeed = this.baseSpeed * speedFactor;
+      if (this.isCharging) {
+        forwardSpeed *= 0.55;
+      }
       const minZ = this.pitch.goalZ + 2.2;
       this.z = Math.max(minZ, this.z - forwardSpeed * dt);
 
@@ -181,6 +227,11 @@ export class AutoRunStriker {
         this.skillDuration = 0;
       }
     }
+
+    this.ballExposedTimer = Math.max(0, this.ballExposedTimer - dt);
+    if (this.ballExposedTimer === 0) {
+      this.isHeavyTouch = false;
+    }
   }
 
   getBallDribbleTarget() {
@@ -189,8 +240,13 @@ export class AutoRunStriker {
     let offsetLat = 0;
     let dist = 1.32;
 
-    if (this.skill === 'CUT') {
-      offsetLat = this.skillDir * 0.28 * Math.sin(progress * Math.PI);
+    if (this.ballExposedTimer > 0) {
+      const env = Math.sin((1 - this.ballExposedTimer / 0.42) * Math.PI);
+      dist = 1.32 + 1.55 * env;
+      offsetLat = this.skillDir * 0.85 * env;
+    } else if (this.skill === 'CUT') {
+      dist = 1.26;
+      offsetLat = this.skillDir * 0.26 * Math.sin(progress * Math.PI);
     } else if (this.skill === 'PHANTOM') {
       offsetLat = this.skillDir * 0.34 * Math.sin(progress * Math.PI * 2);
     } else if (this.skill === 'MARSEILLE') {
@@ -221,10 +277,15 @@ export class AutoRunStriker {
         this.skillDuration > 0 ? clamp(1 - this.skillTimer / this.skillDuration, 0, 1) : 0,
       skillDir: this.skillDir,
       hasShot: this.hasShot,
+      isCharging: this.isCharging,
       runCycle: this.runCycle,
       lastSkillTime: this.lastSkillTime,
       lastSkillType: this.lastSkillType,
       elapsed: this.elapsed,
+      touchStrength: this.touchStrength,
+      isHeavyTouch: this.isHeavyTouch,
+      ballExposed: this.ballExposedTimer > 0,
+      ballTarget: this.getBallDribbleTarget(),
     };
   }
 }

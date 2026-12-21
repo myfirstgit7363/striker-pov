@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyStroke, GestureRecognizer, SHOT_STYLES } from '../src/engine/GestureRecognizer.js';
+import {
+  analyzeImpactStroke,
+  classifyStroke,
+  GestureRecognizer,
+  SHOT_STYLES,
+} from '../src/engine/GestureRecognizer.js';
 
 function makeCircle(cx, cy, r, count = 24, dir = 1, startAngle = 0, arc = Math.PI * 2) {
   const pts = [];
@@ -53,10 +58,47 @@ test('three-quarter oval stroke still classifies as MARSEILLE_TURN', () => {
 
 test('horizontal left and right swipes classify as CUT', () => {
   const left = classifyStroke(makeLine(260, 320, 140, 315, 8));
-  assert.deepEqual(left, { type: 'CUT', direction: -1 });
+  assert.equal(left?.type, 'CUT');
+  assert.equal(left?.direction, -1);
+  assert.equal(typeof left?.touchStrength, 'number');
+  assert.equal(typeof left?.isHeavyTouch, 'boolean');
 
   const right = classifyStroke(makeLine(140, 320, 260, 325, 8));
-  assert.deepEqual(right, { type: 'CUT', direction: 1 });
+  assert.equal(right?.type, 'CUT');
+  assert.equal(right?.direction, 1);
+  assert.equal(typeof right?.touchStrength, 'number');
+  assert.equal(typeof right?.isHeavyTouch, 'boolean');
+});
+
+test('CUT scales touchStrength and isHeavyTouch by drag length and speed', () => {
+  const shortCut = classifyStroke(makeTimedLine(150, 320, 205, 320, 5, 32)); // dx=55 in 160ms
+  assert.equal(shortCut?.type, 'CUT');
+  assert.equal(shortCut?.direction, 1);
+  assert.ok(
+    shortCut.touchStrength >= 0.35 && shortCut.touchStrength < 0.75,
+    `expected short CUT touchStrength < 0.75, got ${shortCut.touchStrength}`
+  );
+  assert.equal(shortCut.isHeavyTouch, false);
+
+  const heavyCut = classifyStroke(makeTimedLine(100, 320, 310, 320, 8, 20)); // dx=210 in 160ms
+  assert.equal(heavyCut?.type, 'CUT');
+  assert.equal(heavyCut?.direction, 1);
+  assert.ok(
+    heavyCut.touchStrength >= 0.92 && heavyCut.touchStrength <= 1.35,
+    `expected heavy CUT touchStrength >= 0.92, got ${heavyCut.touchStrength}`
+  );
+  assert.equal(heavyCut.isHeavyTouch, true);
+
+  // Missing timestamps fall back to 160ms cleanly
+  const noTimeHeavy = classifyStroke([
+    { x: 310, y: 320 },
+    { x: 205, y: 320 },
+    { x: 100, y: 320 },
+  ]);
+  assert.equal(noTimeHeavy?.type, 'CUT');
+  assert.equal(noTimeHeavy?.direction, -1);
+  assert.ok(noTimeHeavy.touchStrength >= 0.92);
+  assert.equal(noTimeHeavy.isHeavyTouch, true);
 });
 
 test('single horizontal zigzag stroke classifies as PHANTOM_DRIBBLE', () => {
@@ -81,7 +123,8 @@ test('single horizontal zigzag stroke classifies as PHANTOM_DRIBBLE', () => {
 
 test('rapid opposite two-swipe within 300ms classifies as PHANTOM_DRIBBLE', () => {
   const firstCut = classifyStroke(makeLine(220, 300, 120, 300, 6), null, 1000);
-  assert.deepEqual(firstCut, { type: 'CUT', direction: -1 });
+  assert.equal(firstCut?.type, 'CUT');
+  assert.equal(firstCut?.direction, -1);
 
   const secondRapid = classifyStroke(
     makeLine(120, 300, 220, 300, 6),
@@ -96,7 +139,8 @@ test('rapid opposite two-swipe within 300ms classifies as PHANTOM_DRIBBLE', () =
     { direction: firstCut.direction, time: 1000 },
     1500
   );
-  assert.deepEqual(secondLate, { type: 'CUT', direction: 1 });
+  assert.equal(secondLate?.type, 'CUT');
+  assert.equal(secondLate?.direction, 1);
 
   // Same direction within 300ms stays a normal CUT
   const sameDir = classifyStroke(
@@ -104,7 +148,8 @@ test('rapid opposite two-swipe within 300ms classifies as PHANTOM_DRIBBLE', () =
     { direction: firstCut.direction, time: 1000 },
     1250
   );
-  assert.deepEqual(sameDir, { type: 'CUT', direction: -1 });
+  assert.equal(sameDir?.type, 'CUT');
+  assert.equal(sameDir?.direction, -1);
 });
 
 test('straight upward swipe classifies as SHOOT with curve === 0', () => {
@@ -145,8 +190,8 @@ test('up-left and bowed-left swipes classify as SHOOT with curve < 0', () => {
   assert.ok(bowedLeft.curve < -0.3 && bowedLeft.curve >= -1, `expected negative bow curve, got ${bowedLeft?.curve}`);
 });
 
-test('SHOT_STYLES exports all 3 supported shot styles', () => {
-  assert.deepEqual(SHOT_STYLES, ['ANGLE_CURL', 'ARC_DRAW', 'HOOK_FLICK']);
+test('SHOT_STYLES exports all 4 supported shot styles', () => {
+  assert.deepEqual(SHOT_STYLES, ['ANGLE_CURL', 'ARC_DRAW', 'HOOK_FLICK', 'IMPACT_STRIKE']);
 });
 
 test('ARC_DRAW maps chord angle to aimOffset and opposite bow to curve', () => {
@@ -272,3 +317,381 @@ test('GestureRecognizer can be imported and safely constructed/destroyed in Node
   gr.destroy();
   assert.equal(received.length, 0);
 });
+
+function makeTimedLine(x0, y0, x1, y1, steps = 12, dtMs = 12, startT = 0) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    pts.push({
+      x: x0 + (x1 - x0) * f,
+      y: y0 + (y1 - y0) * f,
+      t: startT + i * dtMs,
+    });
+  }
+  return pts;
+}
+
+const BALL = { cx: 195, cy: 650, r: 64 };
+
+test('IMPACT_STRIKE PURE fast smooth strike through ball center', () => {
+  const stroke = makeTimedLine(BALL.cx, BALL.cy + 110, BALL.cx, BALL.cy - 150, 12, 12);
+  const res = analyzeImpactStroke(stroke, BALL, 0);
+
+  assert.equal(res.type, 'SHOOT');
+  assert.equal(res.shotStyle, 'IMPACT_STRIKE');
+  assert.equal(res.contactGrade, 'PURE');
+  assert.ok(res.impact.radial < 0.3, `expected radial < 0.3, got ${res.impact.radial}`);
+  assert.ok(res.impact.speedKmh > 80, `expected speedKmh > 80, got ${res.impact.speedKmh}`);
+  assert.ok(
+    res.impact.loftDeg >= 8 && res.impact.loftDeg <= 18,
+    `expected mid-range loftDeg, got ${res.impact.loftDeg}`
+  );
+  assert.equal(res.impact.swingPoints.length, 14);
+  assert.ok(
+    Number.isInteger(res.impact.impactSampleIdx) &&
+      res.impact.impactSampleIdx >= 0 &&
+      res.impact.impactSampleIdx <= 13,
+    `invalid impactSampleIdx: ${res.impact.impactSampleIdx}`
+  );
+  assert.equal(res.impact.overcharged, false);
+});
+
+test('IMPACT_STRIKE right-edge curls LEFT and left-edge curls RIGHT', () => {
+  const rightEdgeX = BALL.cx + BALL.r * 0.58;
+  const rightStrike = makeTimedLine(rightEdgeX, BALL.cy + 110, rightEdgeX, BALL.cy - 140, 12, 12);
+  const rightRes = analyzeImpactStroke(rightStrike, BALL, 0);
+  assert.ok(rightRes.impact.u > 0.45, `expected u > 0.45, got ${rightRes.impact.u}`);
+  assert.ok(rightRes.curve < -0.25, `expected left curl (< -0.25), got ${rightRes.curve}`);
+
+  const leftEdgeX = BALL.cx - BALL.r * 0.58;
+  const leftStrike = makeTimedLine(leftEdgeX, BALL.cy + 110, leftEdgeX, BALL.cy - 140, 12, 12);
+  const leftRes = analyzeImpactStroke(leftStrike, BALL, 0);
+  assert.ok(leftRes.impact.u < -0.45, `expected u < -0.45, got ${leftRes.impact.u}`);
+  assert.ok(leftRes.curve > 0.25, `expected right curl (> 0.25), got ${leftRes.curve}`);
+});
+
+test('IMPACT_STRIKE bottom-edge chips high and top-edge drives low', () => {
+  // Bottom edge (hitY > cy -> v < 0): horizontal-ish upward graze ending near bottom of ball
+  const bottomY = BALL.cy + BALL.r * 0.65;
+  const bottomStrike = makeTimedLine(BALL.cx, bottomY + 60, BALL.cx, bottomY, 8, 10);
+  const bottomRes = analyzeImpactStroke(bottomStrike, BALL, 0);
+  assert.ok(bottomRes.impact.v < -0.5, `expected v < -0.5, got ${bottomRes.impact.v}`);
+  assert.ok(bottomRes.loft > 7.5, `expected chip loft > 7.5, got ${bottomRes.loft}`);
+
+  // Top edge (hitY < cy -> v > 0): start above center and drive straight up
+  const topY = BALL.cy - BALL.r * 0.55;
+  const topStrike = makeTimedLine(BALL.cx, topY, BALL.cx, topY - 140, 10, 10);
+  const topRes = analyzeImpactStroke(topStrike, BALL, 0);
+  assert.ok(topRes.impact.v > 0.45, `expected v > 0.45, got ${topRes.impact.v}`);
+  assert.ok(topRes.loft < 3.8, `expected driven loft < 3.8, got ${topRes.loft}`);
+});
+
+test('IMPACT_STRIKE mid-stroke dwell downgrades to MISHIT while initial hold is excluded', () => {
+  const dwellStroke = [
+    { x: BALL.cx, y: BALL.cy + 110, t: 0 },
+    { x: BALL.cx, y: BALL.cy + 75, t: 16 },
+    { x: BALL.cx, y: BALL.cy + 40, t: 32 },
+    // >180ms pause mid-stroke
+    { x: BALL.cx, y: BALL.cy + 38, t: 235 },
+    { x: BALL.cx, y: BALL.cy, t: 251 },
+    { x: BALL.cx, y: BALL.cy - 45, t: 267 },
+    { x: BALL.cx, y: BALL.cy - 95, t: 283 },
+    { x: BALL.cx, y: BALL.cy - 145, t: 299 },
+  ];
+  const dwellRes = analyzeImpactStroke(dwellStroke, BALL, 0);
+  assert.ok(
+    dwellRes.impact.midDwellMs > 180,
+    `expected midDwellMs > 180, got ${dwellRes.impact.midDwellMs}`
+  );
+  assert.equal(dwellRes.contactGrade, 'MISHIT');
+
+  // Initial stationary hold directly on ball before fast flick should NOT count as mid-stroke dwell
+  const heldOnBall = [
+    { x: BALL.cx, y: BALL.cy, t: 0 },
+    { x: BALL.cx, y: BALL.cy - 6, t: 500 },
+    { x: BALL.cx, y: BALL.cy - 34, t: 516 },
+    { x: BALL.cx, y: BALL.cy - 68, t: 532 },
+    { x: BALL.cx, y: BALL.cy - 104, t: 548 },
+    { x: BALL.cx, y: BALL.cy - 140, t: 564 },
+  ];
+  const heldRes = analyzeImpactStroke(heldOnBall, BALL, 500);
+  assert.equal(heldRes.impact.midDwellMs, 0);
+  assert.notEqual(heldRes.contactGrade, 'WHIFF');
+  assert.ok(heldRes.impact.impactSpeedPxS >= 1200, `expected fast flick speed, got ${heldRes.impact.impactSpeedPxS}`);
+});
+
+test('IMPACT_STRIKE thin graze downgrades to MISHIT and off-ball swipe returns WHIFF', () => {
+  const grazeX = BALL.cx + BALL.r * 1.15;
+  const grazeStroke = makeTimedLine(grazeX, BALL.cy + 110, grazeX, BALL.cy - 140, 12, 12);
+  const grazeRes = analyzeImpactStroke(grazeStroke, BALL, 0);
+  assert.ok(
+    Math.abs(grazeRes.impact.radial - 1.15) < 0.05,
+    `expected radial ~1.15, got ${grazeRes.impact.radial}`
+  );
+  assert.equal(grazeRes.contactGrade, 'MISHIT');
+
+  const offX = BALL.cx + BALL.r * 1.6;
+  const offStroke = makeTimedLine(offX, BALL.cy + 110, offX, BALL.cy - 140, 12, 12);
+  const whiffRes = analyzeImpactStroke(offStroke, BALL, 0);
+  assert.ok(whiffRes.impact.radial > 1.5, `expected radial > 1.5, got ${whiffRes.impact.radial}`);
+  assert.equal(whiffRes.contactGrade, 'WHIFF');
+  assert.equal(whiffRes.speed, 5.5);
+  assert.equal(whiffRes.loft, 1.3);
+  assert.equal(whiffRes.curve, 0);
+  assert.equal(whiffRes.impact.quality, 0);
+  assert.equal(whiffRes.impact.speedKmh, 20);
+  assert.equal(whiffRes.impact.loftDeg, 13);
+  assert.equal(whiffRes.impact.spinRpm, 0);
+  assert.equal(whiffRes.impact.swingPoints.length, 14);
+});
+
+test('IMPACT_STRIKE backswing hold boosts speed and overcharges past 780ms', () => {
+  const stroke = makeTimedLine(BALL.cx, BALL.cy + 110, BALL.cx, BALL.cy - 150, 12, 12);
+  const noHold = analyzeImpactStroke(stroke, BALL, 0);
+  const charged = analyzeImpactStroke(stroke, BALL, 600);
+  const over = analyzeImpactStroke(stroke, BALL, 900);
+
+  assert.ok(
+    charged.speed > noHold.speed + 5.0,
+    `expected 600ms hold (${charged.speed}) to beat 0ms hold (${noHold.speed}) significantly`
+  );
+  assert.equal(charged.impact.overcharged, false);
+  assert.equal(over.impact.overcharged, true);
+  assert.equal(over.contactGrade, 'MISHIT');
+  assert.ok(over.loft > charged.loft, 'overcharged strike should sky loft higher');
+});
+
+test('IMPACT_STRIKE still classifies CUT, MARSEILLE_TURN, and PHANTOM_DRIBBLE cleanly', () => {
+  const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, holdMs: 0 };
+
+  const cutLeft = classifyStroke(makeTimedLine(280, 500, 140, 495, 8, 16), null, 1000, opts);
+  assert.equal(cutLeft?.type, 'CUT');
+  assert.equal(cutLeft?.direction, -1);
+  assert.equal(typeof cutLeft?.touchStrength, 'number');
+
+  const cutRight = classifyStroke(makeTimedLine(140, 500, 280, 505, 8, 16), null, 1000, opts);
+  assert.equal(cutRight?.type, 'CUT');
+  assert.equal(cutRight?.direction, 1);
+  assert.equal(typeof cutRight?.touchStrength, 'number');
+
+  const circle = classifyStroke(makeCircle(200, 400, 50, 24, 1), null, 1000, opts);
+  assert.deepEqual(circle, { type: 'MARSEILLE_TURN', spinDir: 1 });
+
+  const zigzag = [
+    ...makeLine(150, 400, 230, 395, 5),
+    ...makeLine(230, 395, 145, 390, 5).slice(1),
+  ];
+  assert.deepEqual(classifyStroke(zigzag, null, 1000, opts), {
+    type: 'PHANTOM_DRIBBLE',
+    firstDir: 1,
+  });
+
+  // Upward swipe over ball classifies as IMPACT_STRIKE SHOOT
+  const shoot = classifyStroke(
+    makeTimedLine(BALL.cx, BALL.cy + 80, BALL.cx, BALL.cy - 90, 10, 12),
+    null,
+    1000,
+    opts
+  );
+  assert.equal(shoot?.type, 'SHOOT');
+  assert.equal(shoot?.shotStyle, 'IMPACT_STRIKE');
+});
+
+test('GestureRecognizer handles IMPACT_STRIKE bounds, charge state, keyboard shots, and reticle rendering', () => {
+  const received = [];
+  const gr = new GestureRecognizer(null, (g) => received.push(g), { shotStyle: 'IMPACT_STRIKE' });
+  gr.setBallScreenBounds(BALL);
+
+  // Mock pointer hold and drag sequence with controlled timestamps
+  let fakeNow = 1000;
+  gr._nowMs = () => fakeNow;
+
+  gr._handlePointerDown({ pointerId: 1, clientX: BALL.cx, clientY: BALL.cy + 60 });
+  assert.equal(gr.getChargeState(1050).isCharging, false);
+  assert.equal(gr.getChargeState(1300).isCharging, true);
+  assert.ok(gr.getChargeState(1300).chargeRatio > 0.25);
+  assert.equal(gr.getChargeState(1850).overcharged, true);
+
+  // Cross 16px threshold at t=1400ms to freeze holdMs = 400ms
+  fakeNow = 1400;
+  gr._handlePointerMove({ pointerId: 1, clientX: BALL.cx, clientY: BALL.cy + 30 });
+  assert.equal(gr.getChargeState(1600).holdMs, 400);
+  assert.equal(gr.getChargeState(1600).isCharging, false);
+
+  fakeNow = 1416;
+  gr._handlePointerMove({ pointerId: 1, clientX: BALL.cx, clientY: BALL.cy });
+  fakeNow = 1432;
+  gr._handlePointerMove({ pointerId: 1, clientX: BALL.cx, clientY: BALL.cy - 40 });
+  fakeNow = 1448;
+  gr._handlePointerUp({ pointerId: 1, clientX: BALL.cx, clientY: BALL.cy - 90 });
+
+  assert.equal(received.length, 1);
+  assert.equal(received[0].type, 'SHOOT');
+  assert.equal(received[0].shotStyle, 'IMPACT_STRIKE');
+  assert.equal(received[0].impact.holdMs, 400);
+  assert.equal(gr.trails[0].color, '#fde047'); // PURE electric gold trail
+
+  // Keyboard fallback carries compatible IMPACT_STRIKE defaults
+  gr._handleKeyDown({ code: 'KeyW', repeat: false });
+  assert.deepEqual(received[1], {
+    type: 'SHOOT',
+    curve: 0,
+    aimOffset: 0,
+    shotStyle: 'IMPACT_STRIKE',
+    speed: 27.5,
+    loft: 5.6,
+    contactGrade: 'CLEAN',
+    impact: null,
+  });
+
+  // Smoke-test reticle + charge arc rendering with a minimal stub 2D context
+  const noop = () => {};
+  gr._ctx = {
+    clearRect: noop,
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    setLineDash: noop,
+    arc: noop,
+    stroke: noop,
+    fill: noop,
+    moveTo: noop,
+    lineTo: noop,
+    quadraticCurveTo: noop,
+  };
+  fakeNow = 2000;
+  gr._handlePointerDown({ pointerId: 2, clientX: BALL.cx, clientY: BALL.cy });
+  fakeNow = 2400;
+  gr.renderTrail(1 / 60);
+  fakeNow = 2900; // overcharged branch
+  gr.renderTrail(1 / 60);
+  gr.destroy();
+});
+
+test('analyzeImpactStroke handles single-point and missing timestamps safely', () => {
+  const onePt = analyzeImpactStroke([{ x: BALL.cx, y: BALL.cy }], BALL, -50);
+  assert.equal(onePt.contactGrade, 'WHIFF');
+  assert.equal(onePt.impact.holdMs, 0);
+  assert.equal(onePt.impact.swingPoints.length, 14);
+
+  const noTime = analyzeImpactStroke(
+    [
+      { x: BALL.cx, y: BALL.cy + 100 },
+      { x: BALL.cx, y: BALL.cy + 50 },
+      { x: BALL.cx, y: BALL.cy },
+      { x: BALL.cx, y: BALL.cy - 60 },
+      { x: BALL.cx, y: BALL.cy - 120 },
+    ],
+    null,
+    0
+  );
+  assert.equal(noTime.type, 'SHOOT');
+  assert.equal(noTime.shotStyle, 'IMPACT_STRIKE');
+  assert.equal(noTime.impact.swingPoints.length, 14);
+});
+
+test('IMPACT_STRIKE bottom-entry swipe through center chips high and top-entry drives low', () => {
+  // Touch bottom of ball (y = cy + 0.75 * r) and flick straight up past center
+  const bottomEntry = makeTimedLine(
+    BALL.cx,
+    BALL.cy + BALL.r * 0.75,
+    BALL.cx,
+    BALL.cy - 140,
+    10,
+    12
+  );
+  const chipRes = analyzeImpactStroke(bottomEntry, BALL, 0);
+  assert.ok(chipRes.impact.v <= -0.45, `expected v <= -0.45, got ${chipRes.impact.v}`);
+  assert.ok(chipRes.loft > 7.0, `expected chip loft > 7.0, got ${chipRes.loft}`);
+
+  // Touch top of ball (y = cy - 0.55 * r) and drive straight up/forward
+  const topEntry = makeTimedLine(
+    BALL.cx,
+    BALL.cy - BALL.r * 0.55,
+    BALL.cx,
+    BALL.cy - 160,
+    10,
+    12
+  );
+  const driveRes = analyzeImpactStroke(topEntry, BALL, 0);
+  assert.ok(driveRes.impact.v >= 0.35, `expected v >= 0.35, got ${driveRes.impact.v}`);
+  assert.ok(driveRes.loft < 4.0, `expected low driven loft < 4.0, got ${driveRes.loft}`);
+});
+
+test('IMPACT_STRIKE slow center swipe returns MISHIT with honest quality <= 58', () => {
+  // 260px over 960ms -> ~271 px/s (< 420)
+  const slowCenter = makeTimedLine(BALL.cx, BALL.cy + 110, BALL.cx, BALL.cy - 150, 12, 80);
+  const res = analyzeImpactStroke(slowCenter, BALL, 0);
+  assert.ok(
+    res.impact.impactSpeedPxS < 420,
+    `expected slow speed < 420, got ${res.impact.impactSpeedPxS}`
+  );
+  assert.equal(res.contactGrade, 'MISHIT');
+  assert.ok(res.impact.quality <= 58, `expected quality <= 58, got ${res.impact.quality}`);
+});
+
+test('compact curved ")" and "(" swipes classify as SHOOT instead of PHANTOM_DRIBBLE', () => {
+  const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, holdMs: 0 };
+
+  // Compact ')' swipe bowing right (screen-right mid point) -> left curl (curve < 0)
+  const rightArc = [
+    ...makeTimedLine(BALL.cx, BALL.cy + 70, BALL.cx + 90, BALL.cy - 40, 6, 14, 0),
+    ...makeTimedLine(BALL.cx + 90, BALL.cy - 40, BALL.cx - 30, BALL.cy - 200, 6, 14, 84).slice(1),
+  ];
+  const rightArcRes = classifyStroke(rightArc, null, 1000, opts);
+  assert.equal(rightArcRes?.type, 'SHOOT', `expected SHOOT for ')' curve, got ${rightArcRes?.type}`);
+  assert.ok(rightArcRes.curve < -0.5, `expected strong left curl (< -0.5), got ${rightArcRes.curve}`);
+
+  // Compact '(' swipe bowing left (screen-left mid point) -> right curl (curve > 0)
+  const leftArc = [
+    ...makeTimedLine(BALL.cx, BALL.cy + 70, BALL.cx - 90, BALL.cy - 40, 6, 14, 0),
+    ...makeTimedLine(BALL.cx - 90, BALL.cy - 40, BALL.cx + 30, BALL.cy - 200, 6, 14, 84).slice(1),
+  ];
+  const leftArcRes = classifyStroke(leftArc, null, 1000, opts);
+  assert.equal(leftArcRes?.type, 'SHOOT', `expected SHOOT for '(' curve, got ${leftArcRes?.type}`);
+  assert.ok(leftArcRes.curve > 0.5, `expected strong right curl (> 0.5), got ${leftArcRes.curve}`);
+});
+
+test('diagonal upward shot right after opposite CUT classifies as SHOOT, not PHANTOM_DRIBBLE', () => {
+  const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, holdMs: 0 };
+  const lastCut = { direction: -1, time: 1000 };
+  const diagShot = makeTimedLine(BALL.cx, BALL.cy + 40, BALL.cx + 120, BALL.cy - 60, 8, 16, 1250);
+  const res = classifyStroke(diagShot, lastCut, 1250, opts);
+  assert.equal(res?.type, 'SHOOT', `expected SHOOT after CUT, got ${res?.type}`);
+});
+
+test('straight diagonal shot produces strong aimOffset and minimal parasitic curve', () => {
+  const stroke = makeTimedLine(BALL.cx, BALL.cy + 75, BALL.cx + 115, BALL.cy - 220, 12, 12);
+  const res = analyzeImpactStroke(stroke, BALL, 0);
+  assert.equal(res.type, 'SHOOT');
+  assert.ok(res.aimOffset > 0.45, `expected aimOffset > 0.45, got ${res.aimOffset}`);
+  assert.ok(Math.abs(res.curve) < 0.15, `expected minimal parasitic curve, got ${res.curve}`);
+});
+
+test('held-then-flicked stroke excludes hold pause from impactSpeedPxS and grades PURE or CLEAN', () => {
+  const heldFlick = [
+    { x: BALL.cx, y: BALL.cy + 65, t: 0 },
+    { x: BALL.cx, y: BALL.cy - 5, t: 415 }, // jumps 70px after 415ms backswing hold
+    { x: BALL.cx, y: BALL.cy - 55, t: 433 },
+    { x: BALL.cx, y: BALL.cy - 110, t: 451 },
+    { x: BALL.cx, y: BALL.cy - 165, t: 469 },
+  ];
+  const res = analyzeImpactStroke(heldFlick, BALL, 415);
+  assert.ok(
+    res.impact.impactSpeedPxS > 1200,
+    `expected fast impactSpeedPxS > 1200, got ${res.impact.impactSpeedPxS}`
+  );
+  assert.ok(
+    res.contactGrade === 'PURE' || res.contactGrade === 'CLEAN',
+    `expected PURE or CLEAN after clean hold-flick, got ${res.contactGrade}`
+  );
+});
+
+test('swipe starting just below the ball through center keeps v near 0, loft < 6, and grades PURE', () => {
+  const belowStart = makeTimedLine(BALL.cx, BALL.cy + BALL.r * 1.05, BALL.cx, BALL.cy - 150, 12, 12);
+  const res = analyzeImpactStroke(belowStart, BALL, 0);
+  assert.ok(Math.abs(res.impact.v) < 0.05, `expected |v| < 0.05, got ${res.impact.v}`);
+  assert.ok(res.loft < 6.0, `expected loft < 6.0, got ${res.loft}`);
+  assert.equal(res.contactGrade, 'PURE');
+});
+
