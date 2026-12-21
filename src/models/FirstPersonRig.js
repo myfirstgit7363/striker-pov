@@ -326,13 +326,12 @@ export class FirstPersonRig {
 
   _updateTitleCamera(dt, shakeX, shakeY, shakeRoll) {
     const t = this._time;
-    const orbit = Math.sin(t * 0.26) * 0.62;
-    const camX = Math.sin(orbit) * 12.5;
-    const camY = 2.4 + Math.sin(t * 0.42) * 0.48;
-    const camZ = 6.5 + Math.cos(orbit) * 10.5;
+    const camX = Math.sin(t * 0.34) * 0.72;
+    const camY = 1.34 + Math.sin(t * 0.62) * 0.04;
+    const camZ = -10.0 + Math.cos(t * 0.34) * 0.25;
 
     this._desiredCamPos.set(camX + shakeX, camY + shakeY, camZ);
-    this._desiredLook.set(Math.sin(t * 0.26) * 1.4, 1.35, this.pitch.goalZ + 2.5);
+    this._desiredLook.set(Math.sin(t * 0.34) * 0.22, 0.05, -28.0);
 
     if (!this._hasSnapped) {
       this._currentCamPos.copy(this._desiredCamPos);

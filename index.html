@@ -8,7 +8,21 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>STRIKER POV</title>
   <meta name="description" content="1st-person gesture-dribble & curved-shooting 3D arcade soccer" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://myfirstgit7363.github.io/striker-pov/" />
+  <meta property="og:title" content="STRIKER / POV" />
+  <meta property="og:description" content="실제 타점으로 감아 차는 1인칭 3D 아케이드 축구" />
+  <meta property="og:image" content="https://myfirstgit7363.github.io/striker-pov/assets/og-thumbnail.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="STRIKER / POV" />
+  <meta name="twitter:description" content="실제 타점으로 감아 차는 1인칭 3D 아케이드 축구" />
+  <meta name="twitter:image" content="https://myfirstgit7363.github.io/striker-pov/assets/og-thumbnail.jpg" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23f8fafc' stroke='%230f172a' stroke-width='2.5'/><polygon points='16,8 22,12.5 19.8,19.5 12.2,19.5 10,12.5' fill='%230f172a'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,700;0,800;1,800;1,900&family=Noto+Sans+KR:wght@500;700;800;900&display=swap" />
   <link rel="stylesheet" href="./styles/main.css" />
 </head>
 <body>
@@ -186,7 +200,7 @@
           <button class="lab-chip lab-style-chip active" type="button" data-shot-style="IMPACT_STRIKE">D 임팩트</button>
         </div>
       </div>
-      <div id="shot-style-hint" class="shot-style-hint">공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 슛! (가장자리=감기/칩)</div>
+      <div id="shot-style-hint" class="shot-style-hint">출발 전 꾹(백스윙) → 공을 통과해 위로 스와이프! (옆면=감기 · 아랫면=칩)</div>
       <div class="lab-panel-row lab-setup-row">
         <div class="lab-chip-group" role="group" aria-label="Position">
           <button class="lab-chip" type="button" data-lab-pos="-4.8">좌</button>
@@ -210,46 +224,160 @@
     </section>
 
     <!-- Title Overlay -->
-    <section id="overlay-title" class="overlay-backdrop">
-      <div class="modal-card title-card">
-        <div class="brand-eyebrow">1ST-PERSON ARCADE SOCCER</div>
-        <h1 class="brand-title">STRIKER <span>POV</span></h1>
+    <section id="overlay-title" class="overlay-backdrop title-overlay">
+      <canvas id="title-demo-canvas" class="title-demo-canvas" aria-hidden="true"></canvas>
 
-        <div class="profile-picker">
-          <div class="chip-group" role="group" aria-label="Quick player select">
-            <button class="profile-chip active" type="button" data-name="형">형</button>
-            <button class="profile-chip" type="button" data-name="동생">동생</button>
+      <div id="title-ticker-bar" class="title-ticker-bar">
+        <div class="title-ticker-viewport" role="button" tabindex="0" aria-label="랭킹 보기">
+          <div class="title-ticker-track">
+            <div id="title-ticker-group-a" class="title-ticker-group"></div>
+            <div id="title-ticker-group-b" class="title-ticker-group" aria-hidden="true"></div>
           </div>
-          <input
-            id="player-name-input"
-            class="name-input"
-            type="text"
-            maxlength="12"
-            placeholder="닉네임"
-            value="형"
-            autocomplete="off"
-          />
         </div>
+        <button
+          id="btn-title-board"
+          class="title-ticker-btn"
+          type="button"
+          aria-haspopup="dialog"
+          aria-controls="title-board-sheet"
+        >TOP 10 <span aria-hidden="true">›</span></button>
+      </div>
 
-        <button id="btn-start" class="cta-btn" type="button">KICK OFF</button>
-        <div class="mode-btn-row">
-          <button id="btn-practice" class="secondary-btn practice-entry-btn" type="button">♾️ 무한 연습</button>
-          <button id="btn-shot-lab" class="secondary-btn shot-lab-entry-btn" type="button">🎯 슈팅 테스트</button>
-        </div>
+      <div class="title-stage">
+        <header class="title-hero">
+          <div class="title-kicker">1ST-PERSON SOCCER</div>
+          <h1 class="title-wordmark">
+            <span class="wordmark-main">STRIKER</span><span class="wordmark-slash">/</span><span class="wordmark-main">POV</span>
+          </h1>
+          <p class="title-subtitle">실제 타점으로 감아 차는 아케이드 축구</p>
+        </header>
 
-        <div class="gesture-legend" aria-label="Controls">
-          <div class="legend-item"><span class="legend-glyph">톡</span><span>잔발 탭</span></div>
-          <div class="legend-item"><span class="legend-glyph">←→</span><span>볼터치</span></div>
-          <div class="legend-item"><span class="legend-glyph">○/⇄</span><span>턴/팬텀</span></div>
-          <div class="legend-item"><span class="legend-glyph">↑</span><span>공 위로 슛</span></div>
-        </div>
+        <div class="title-viewport-spacer" aria-hidden="true"></div>
 
-        <div class="board-card">
-          <div class="board-head">
-            <span>TOP 10</span>
-            <span class="board-tag">LIVE</span>
+        <div class="title-bottom-controls">
+          <div class="title-nick-pill">
+            <input
+              id="player-name-input"
+              class="name-input title-name-input"
+              type="text"
+              maxlength="12"
+              placeholder="닉네임 입력"
+              value=""
+              autocomplete="off"
+              aria-label="플레이어 닉네임"
+            />
           </div>
-          <ol id="title-leaderboard" class="board-list"></ol>
+
+          <button id="btn-start" class="title-cta-btn" type="button">
+            <span class="title-cta-label">KICK OFF</span>
+            <span class="title-cta-arrow" aria-hidden="true">→</span>
+          </button>
+
+          <div class="title-mode-pill-bar">
+            <button id="btn-shot-lab" class="title-mode-seg" type="button">슈팅 랩</button>
+            <button id="btn-freekick" class="title-mode-seg" type="button">프리킥</button>
+            <button id="btn-title-guide" class="title-mode-seg" type="button">조작법</button>
+          </div>
+
+          <div class="title-controls-strip" aria-label="Controls">
+            <span>탭 잔발</span><i>·</i><span>←→ 볼터치</span><i>·</i><span>⇄ 팬텀</span><i>·</i><span>↑ 공 위로 슛</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="title-board-sheet" class="title-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="title-sheet-heading">
+        <div class="title-sheet-panel">
+          <div class="title-sheet-handle" aria-hidden="true"></div>
+          <div class="title-sheet-head">
+            <div class="title-sheet-title-wrap">
+              <span class="title-sheet-kicker">LEADERBOARD</span>
+              <h2 id="title-sheet-heading" class="title-sheet-title">TOP <span>10</span></h2>
+            </div>
+            <button id="btn-title-board-close" class="title-sheet-close" type="button" aria-label="Close leaderboard">✕</button>
+          </div>
+          <ol id="title-leaderboard" class="board-list title-board-list"></ol>
+        </div>
+      </div>
+
+      <div id="title-guide-sheet" class="title-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="title-guide-heading">
+        <div class="title-sheet-panel">
+          <div class="title-sheet-handle" aria-hidden="true"></div>
+          <div class="title-sheet-head">
+            <div class="title-sheet-title-wrap">
+              <span class="title-sheet-kicker">HOW TO PLAY</span>
+              <h2 id="title-guide-heading" class="title-sheet-title">CONTROLS <span class="title-guide-ko">조작법</span></h2>
+            </div>
+            <button id="btn-title-guide-close" class="title-sheet-close" type="button" aria-label="Close controls guide">✕</button>
+          </div>
+          <div class="title-guide-body">
+            <section class="title-guide-section">
+              <div class="title-guide-section-label is-accent">임팩트 슛 가이드 · SHOOTING</div>
+              <div class="title-shoot-diagram-row">
+                <svg class="title-shoot-svg" viewBox="0 0 116 116" aria-label="축구공 타점 4구역">
+                  <circle cx="58" cy="58" r="46" fill="#111b2c" stroke="rgba(255,255,255,0.18)" stroke-width="1.5" />
+                  <polygon points="58,40 73,51 67,69 49,69 43,51" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.1" />
+                  <path d="M58,40 L58,13 M73,51 L102,44 M43,51 L14,44 M67,69 L85,95 M49,69 L31,95" stroke="rgba(255,255,255,0.1)" stroke-width="1" />
+                  <line x1="16" y1="58" x2="100" y2="58" stroke="rgba(255,255,255,0.12)" stroke-width="1" stroke-dasharray="2.5 3" />
+                  <line x1="58" y1="16" x2="58" y2="100" stroke="rgba(255,255,255,0.12)" stroke-width="1" stroke-dasharray="2.5 3" />
+                  <circle cx="58" cy="58" r="14" fill="rgba(250,204,21,0.16)" stroke="#facc15" stroke-width="1.5" />
+                  <circle cx="58" cy="58" r="3.5" fill="#facc15" />
+                  <path d="M95,38 A42,42 0 0,1 95,78" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" />
+                  <circle cx="91" cy="58" r="4.5" fill="#38bdf8" />
+                  <path d="M21,78 A42,42 0 0,1 21,38" fill="none" stroke="#fb923c" stroke-width="4" stroke-linecap="round" />
+                  <circle cx="25" cy="58" r="4.5" fill="#fb923c" />
+                  <path d="M38,95 A42,42 0 0,0 78,95" fill="none" stroke="#34d399" stroke-width="4" stroke-linecap="round" />
+                  <circle cx="58" cy="91" r="4.5" fill="#34d399" />
+                  <path d="M77,15 A34,34 0 0,0 39,15" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="1.4" stroke-linecap="round" />
+                  <polygon points="39,15 44,12 43,19" fill="rgba(255,255,255,0.65)" />
+                </svg>
+                <ul class="title-shoot-zones">
+                  <li><i class="zone-dot is-center"></i><span><strong>중앙</strong> 정타 직선 강슛 (대각선=코너)</span></li>
+                  <li><i class="zone-dot is-right"></i><span><strong>우측면</strong> ↺ 왼쪽 감아차기</span></li>
+                  <li><i class="zone-dot is-left"></i><span><strong>좌측면</strong> ↻ 오른쪽 감아차기</span></li>
+                  <li><i class="zone-dot is-bottom"></i><span><strong>아랫면</strong> ⬆ 칩슛 (벽·키퍼 넘기기)</span></li>
+                </ul>
+              </div>
+              <ul class="title-shoot-rules">
+                <li><strong>· 팔로스루 (↑):</strong> 공 아래 어디서든 시작해 공을 통과해 위까지 쭉 긋기 <span class="is-muted">(공 밖만 스치면 WHIFF 헛볼)</span></li>
+                <li><strong>· 백스윙 충전:</strong> 공 위를 누를 필요 없이 출발 전 <span class="is-gold">0.2~0.75초</span> 꾹 → 파워↑ <span class="is-muted">(0.78초↑ 오버차지·수비 접근)</span></li>
+                <li><strong>· 멈칫 금지 = PURE:</strong> 한 번에 빠르게 휘둘러야 정타 <span class="is-muted">(중간 멈춤·저속=MISHIT)</span></li>
+              </ul>
+            </section>
+
+            <section class="title-guide-section is-divider">
+              <div class="title-guide-section-label">드리블 &amp; 개인기 · DRIBBLE</div>
+              <ul class="title-guide-list">
+                <li class="title-guide-row">
+                  <span class="title-guide-key">탭</span>
+                  <div class="title-guide-copy">
+                    <strong>잔발 드리블</strong>
+                    <span>좌/우 탭=짧은 잔발, 중앙 탭=순간 가속</span>
+                  </div>
+                </li>
+                <li class="title-guide-row">
+                  <span class="title-guide-key">← →</span>
+                  <div class="title-guide-copy">
+                    <strong>볼터치 돌파</strong>
+                    <span>좌우 스와이프 방향 전환 (짧게=타이트, 길게=치달)</span>
+                  </div>
+                </li>
+                <li class="title-guide-row">
+                  <span class="title-guide-key">○ / ⇄</span>
+                  <div class="title-guide-copy">
+                    <strong>개인기</strong>
+                    <span>원형=마르세유 턴 · 좌우 왕복=팬텀 드리블</span>
+                  </div>
+                </li>
+                <li class="title-guide-row">
+                  <span class="title-guide-key">⚽</span>
+                  <div class="title-guide-copy">
+                    <strong>프리킥 보너스</strong>
+                    <span>수비벽 너머 감아차기 골 시 하트 1개 회복</span>
+                  </div>
+                </li>
+              </ul>
+            </section>
+          </div>
         </div>
       </div>
     </section>
@@ -261,9 +389,9 @@
         <div class="brand-eyebrow">FULL TIME</div>
         <div class="go-score-wrap">
           <span id="go-score" class="go-score">0</span>
-          <span id="go-rank-pill" class="rank-pill">#1</span>
+          <span id="go-rank-pill" class="rank-pill">1st</span>
         </div>
-        <div id="go-name" class="go-player-name">형</div>
+        <div id="go-name" class="go-player-name">STRIKER</div>
 
         <div class="summary-grid">
           <div class="stat-box"><span class="stat-label">WAVE</span><strong id="go-stat-wave">1</strong></div>

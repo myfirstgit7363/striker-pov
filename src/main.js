@@ -32,7 +32,7 @@ const SHOT_STYLE_META = {
   },
   IMPACT_STRIKE: {
     shortLabel: 'D 임팩트',
-    hint: '공 위를 꾹(백스윙) → 타점·스윙·팔로스루로 슛! (가장자리=감기/칩)',
+    hint: '출발 전 꾹(백스윙) → 공을 통과해 위로 스와이프! (옆면=감기 · 아랫면=칩)',
     strip: '탭 잔발 · ←→ 볼터치 · ⇄ 팬텀 · 공 위로 슛',
   },
 };
@@ -310,11 +310,21 @@ const ui = {
   recordToast: document.getElementById('record-toast'),
   gestureStrip: document.getElementById('gesture-strip'),
   overlayTitle: document.getElementById('overlay-title'),
-  profileChips: Array.from(document.querySelectorAll('.profile-chip')),
+  titleDemoCanvas: document.getElementById('title-demo-canvas'),
   playerNameInput: document.getElementById('player-name-input'),
   btnStart: document.getElementById('btn-start'),
   btnPractice: document.getElementById('btn-practice'),
   btnShotLab: document.getElementById('btn-shot-lab'),
+  btnFreeKick: document.getElementById('btn-freekick'),
+  btnTitleGuide: document.getElementById('btn-title-guide'),
+  titleGuideSheet: document.getElementById('title-guide-sheet'),
+  btnTitleGuideClose: document.getElementById('btn-title-guide-close'),
+  titleTickerViewport: document.querySelector('.title-ticker-viewport'),
+  titleTickerGroupA: document.getElementById('title-ticker-group-a'),
+  titleTickerGroupB: document.getElementById('title-ticker-group-b'),
+  btnTitleBoard: document.getElementById('btn-title-board'),
+  titleBoardSheet: document.getElementById('title-board-sheet'),
+  btnTitleBoardClose: document.getElementById('btn-title-board-close'),
   titleLeaderboard: document.getElementById('title-leaderboard'),
   overlayGameOver: document.getElementById('overlay-gameover'),
   goRecordBadge: document.getElementById('go-record-badge'),
@@ -356,7 +366,339 @@ let recordToastTimer = 0;
 let toastTimer = 0;
 let goalLineRushTimer = 0;
 let labOpen = false;
+let titleBoardOpen = false;
+let titleGuideOpen = false;
 let prevHearts = 3;
+
+function formatRankOrdinal(rank) {
+  const n = Math.max(1, Math.floor(Number(rank) || 1));
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1: return `${n}st`;
+    case 2: return `${n}nd`;
+    case 3: return `${n}rd`;
+    default: return `${n}th`;
+  }
+}
+
+function setTitleBoardOpen(open) {
+  titleBoardOpen = Boolean(open);
+  if (titleBoardOpen) {
+    titleGuideOpen = false;
+    ui.titleGuideSheet?.classList.add('hidden');
+  }
+  if (ui.titleBoardSheet) {
+    ui.titleBoardSheet.classList.toggle('hidden', !titleBoardOpen);
+  }
+}
+
+function setTitleGuideOpen(open) {
+  titleGuideOpen = Boolean(open);
+  if (titleGuideOpen) {
+    titleBoardOpen = false;
+    ui.titleBoardSheet?.classList.add('hidden');
+  }
+  if (ui.titleGuideSheet) {
+    ui.titleGuideSheet.classList.toggle('hidden', !titleGuideOpen);
+  }
+}
+
+function renderTitleTicker(entries) {
+  if (!ui.titleTickerGroupA || !ui.titleTickerGroupB) return;
+  const buildGroup = () => {
+    const frag = document.createDocumentFragment();
+    const tag = document.createElement('span');
+    tag.className = 'ticker-live-tag';
+    tag.textContent = 'LIVE RANKING';
+    frag.appendChild(tag);
+
+    const addSep = () => {
+      const sep = document.createElement('span');
+      sep.className = 'ticker-sep';
+      sep.textContent = '·';
+      frag.appendChild(sep);
+    };
+
+    if (entries && entries.length > 0) {
+      entries.forEach((entry, idx) => {
+        const rank = idx + 1;
+        addSep();
+        const item = document.createElement('span');
+        item.className = rank === 1 ? 'ticker-item is-top' : 'ticker-item';
+        const rankB = document.createElement('b');
+        rankB.textContent = formatRankOrdinal(rank);
+        const nameTxt = document.createTextNode(entry.name);
+        const scoreEm = document.createElement('em');
+        scoreEm.textContent = `${entry.score.toLocaleString()} PTS`;
+        item.append(rankB, nameTxt, scoreEm);
+        frag.appendChild(item);
+      });
+    } else {
+      const msgs = [
+        '아직 등록된 기록이 없어요',
+        '첫 번째 1st 스트라이커에 도전하세요',
+        '공 옆을 감아 차 코너를 노려보세요',
+      ];
+      for (const msg of msgs) {
+        addSep();
+        const item = document.createElement('span');
+        item.className = 'ticker-item';
+        item.textContent = msg;
+        frag.appendChild(item);
+      }
+    }
+    addSep();
+    return frag;
+  };
+
+  ui.titleTickerGroupA.replaceChildren(buildGroup());
+  ui.titleTickerGroupB.replaceChildren(buildGroup());
+}
+
+const TITLE_DEMO_SPOT = { x: 0, y: PITCH.ballRadius, z: -14.8 };
+const TITLE_DEMO_CYCLE = 3.6;
+let titleDemoTime = 0;
+let titleDemoLastCycle = -1;
+let titleDemoDirty = false;
+const _titleDemoQuat = new THREE.Quaternion();
+
+function resizeTitleDemoCanvas() {
+  if (!ui.titleDemoCanvas) return;
+  const w = window.innerWidth;
+  const h = Math.max(1, window.innerHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  ui.titleDemoCanvas.width = Math.round(w * dpr);
+  ui.titleDemoCanvas.height = Math.round(h * dpr);
+}
+
+function clearTitleDemoCanvas() {
+  if (!ui.titleDemoCanvas) return;
+  const ctx = ui.titleDemoCanvas.getContext('2d');
+  if (ctx) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, ui.titleDemoCanvas.width, ui.titleDemoCanvas.height);
+  }
+  titleDemoDirty = false;
+}
+
+function computeTitleDemoBall(t, side) {
+  if (t >= 1.18 && t < 2.95) {
+    const u = Math.min(1, (t - 1.18) / 1.28);
+    const x = side * 2.25 * u - side * 4.55 * u * u;
+    const y =
+      u < 1
+        ? PITCH.ballRadius + 3.42 * u - 1.94 * u * u
+        : Math.max(PITCH.ballRadius, 1.70 - (t - 2.46) * 2.1);
+    const z = TITLE_DEMO_SPOT.z - 20.2 * u;
+    const vx = (side * 2.25 - side * 9.1 * u) / 1.28;
+    const vy = u < 1 ? (3.42 - 3.88 * u) / 1.28 : 0;
+    const vz = u < 1 ? -20.2 / 1.28 : 0;
+    return {
+      pos: { x, y, z },
+      quat: _titleDemoQuat,
+      vel: { x: vx, y: vy, z: vz },
+      inFlight: t < 2.55,
+      curve: -side * 1.35,
+      spin: { x: 0, y: side * 24, z: 0 },
+    };
+  }
+  return {
+    pos: { x: TITLE_DEMO_SPOT.x, y: TITLE_DEMO_SPOT.y, z: TITLE_DEMO_SPOT.z },
+    quat: _titleDemoQuat,
+    vel: { x: 0, y: 0, z: 0 },
+    inFlight: false,
+    curve: 0,
+    spin: { x: 0, y: side * 0.8, z: 0 },
+  };
+}
+
+function drawTitleSwipeFlow(t, side, ballScreen) {
+  if (!ui.titleDemoCanvas) return;
+  const ctx = ui.titleDemoCanvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = window.innerWidth;
+  const h = Math.max(1, window.innerHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  if (phase !== 'TITLE' || titleBoardOpen || titleGuideOpen || !ballScreen) {
+    titleDemoDirty = false;
+    return;
+  }
+
+  const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const easeInOutCubic = (p) =>
+    p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+  const easeOutCubic = (p) => 1 - Math.pow(1 - p, 3);
+  const quadPt = (p0, p1, p2, p) => {
+    const m = 1 - p;
+    return {
+      x: m * m * p0.x + 2 * m * p * p1.x + p * p * p2.x,
+      y: m * m * p0.y + 2 * m * p * p1.y + p * p * p2.y,
+    };
+  };
+
+  const cx = ballScreen.cx;
+  const cy = ballScreen.cy;
+  const r = clampVal(ballScreen.r, 24, 44);
+
+  // Pre-impact side target rim & compact pill label
+  if (t < 1.42) {
+    const rimAlpha =
+      t < 1.18 ? 0.6 + 0.32 * Math.sin(t * 9) : 1 - clampVal((t - 1.18) / 0.24, 0, 1);
+
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${rimAlpha * 0.22})`;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 7, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(52, 211, 153, ${rimAlpha})`;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (side > 0) ctx.arc(cx, cy, r + 7, -0.82, 0.82);
+    else ctx.arc(cx, cy, r + 7, Math.PI - 0.82, Math.PI + 0.82);
+    ctx.stroke();
+
+    const label = side > 0 ? '우측 옆면 감아차기' : '좌측 옆면 감아차기';
+    ctx.font = '700 11px "Pretendard", "Noto Sans KR", -apple-system, sans-serif';
+    const tw = ctx.measureText(label).width;
+    const pw = tw + 16;
+    const ph = 22;
+    const px = cx - pw * 0.5;
+    const py = cy + r + 16;
+    ctx.fillStyle = `rgba(6, 12, 22, ${rimAlpha * 0.72})`;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(px, py, pw, ph, 11);
+    } else {
+      ctx.rect(px, py, pw, ph);
+    }
+    ctx.fill();
+    ctx.fillStyle = `rgba(248, 250, 252, ${rimAlpha * 0.92})`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, py + ph * 0.5 + 0.5);
+    ctx.restore();
+  }
+
+  // Side-impact contact ripple & curved spin arrow
+  if (t >= 1.12 && t < 1.98) {
+    const p = clampVal((t - 1.12) / 0.86, 0, 1);
+    const ix = cx + side * r * 0.92;
+    const iy = cy - r * 0.06;
+    ctx.save();
+    ctx.strokeStyle = `rgba(52, 211, 153, ${(1 - p) * 0.9})`;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(ix, iy, 6 + easeOutCubic(p) * 26, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - p) * 0.95})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(ix, iy, 3 + easeOutCubic(p) * 16, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const sa = clampVal(1 - (t - 1.35) / 0.62, 0, 1);
+    if (sa > 0.02) {
+      const arcR = r + 15;
+      const aL = -Math.PI * 0.82;
+      const aR = -Math.PI * 0.18;
+      ctx.strokeStyle = `rgba(52, 211, 153, ${sa})`;
+      ctx.fillStyle = `rgba(52, 211, 153, ${sa})`;
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (side > 0) ctx.arc(cx, cy, arcR, aR, aL, true);
+      else ctx.arc(cx, cy, arcR, aL, aR, false);
+      ctx.stroke();
+
+      const tipA = side > 0 ? aL : aR;
+      const tan = tipA + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+      const tx = cx + Math.cos(tipA) * arcR;
+      const ty = cy + Math.sin(tipA) * arcR;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(tx - Math.cos(tan - 0.55) * 6.5, ty - Math.sin(tan - 0.55) * 6.5);
+      ctx.lineTo(tx - Math.cos(tan + 0.55) * 6.5, ty - Math.sin(tan + 0.55) * 6.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Silky kinetic curved-swipe flow ribbon grazing outer side rim
+  if (t >= 0.35 && t < 1.9) {
+    const pRaw = clampVal((t - 0.35) / 0.95, 0, 1);
+    const p = easeInOutCubic(pRaw);
+    const fadeIn = clampVal((t - 0.35) / 0.15, 0, 1);
+    const fadeOut = t > 1.38 ? 1 - clampVal((t - 1.38) / 0.52, 0, 1) : 1;
+    const alpha = fadeIn * fadeOut;
+
+    const p0 = { x: cx + side * r * 0.42, y: cy + r * 2.15 };
+    const p1 = { x: cx + side * r * 1.88, y: cy + r * 0.12 };
+    const p2 = { x: cx - side * r * 0.96, y: cy - r * 2.4 };
+
+    const steps = 26;
+    const tailStart = Math.max(0, p - 0.62);
+    const tipPt = quadPt(p0, p1, p2, p);
+
+    for (let i = 1; i <= steps; i++) {
+      const u0 = tailStart + ((p - tailStart) * (i - 1)) / steps;
+      const u1 = tailStart + ((p - tailStart) * i) / steps;
+      if (u1 <= u0) continue;
+      const segA = quadPt(p0, p1, p2, u0);
+      const segB = quadPt(p0, p1, p2, u1);
+      const wRatio = i / steps;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(52, 211, 153, ${alpha * wRatio * 0.5})`;
+      ctx.lineWidth = 2.8 + wRatio * 11;
+      ctx.beginPath();
+      ctx.moveTo(segA.x, segA.y);
+      ctx.lineTo(segB.x, segB.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * wRatio * 0.94})`;
+      ctx.lineWidth = 1.4 + wRatio * 4.8;
+      ctx.beginPath();
+      ctx.moveTo(segA.x, segA.y);
+      ctx.lineTo(segB.x, segB.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (t <= 1.42) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.beginPath();
+      ctx.arc(tipPt.x, tipPt.y, 12, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(tipPt.x, tipPt.y, 8.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(tipPt.x, tipPt.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  titleDemoDirty = true;
+}
 let lastGameOverResult = null;
 let modifiers = { ...DEFAULT_MODIFIERS };
 let shotStyle = loadSavedShotStyle();
@@ -442,29 +784,31 @@ function saveShotStyle(style) {
 function loadSavedName() {
   try {
     const saved = window.localStorage?.getItem(PLAYER_NAME_KEY);
-    return saved ? saved.slice(0, 12) : '형';
+    return saved ? saved.slice(0, 12) : '';
   } catch {
-    return '형';
+    return '';
   }
 }
 
 function savePlayerName(name) {
   try {
-    window.localStorage?.setItem(PLAYER_NAME_KEY, name);
+    if (name) {
+      window.localStorage?.setItem(PLAYER_NAME_KEY, name);
+    } else {
+      window.localStorage?.removeItem(PLAYER_NAME_KEY);
+    }
   } catch {
     // Ignore storage failures
   }
 }
 
 function getActivePlayerName() {
-  const raw = ui.playerNameInput.value.trim();
-  return (raw || '형').slice(0, 12);
+  const raw = ui.playerNameInput?.value.trim() || '';
+  return (raw || 'STRIKER').slice(0, 12);
 }
 
-function syncProfileChipHighlight(name) {
-  for (const chip of ui.profileChips) {
-    chip.classList.toggle('active', chip.dataset.name === name);
-  }
+function syncProfileChipHighlight() {
+  // Preset profile chips removed; kept as no-op for clean compatibility.
 }
 
 function triggerAnimationRestart(el, className) {
@@ -1074,7 +1418,6 @@ function renderLeaderboard(listEl, entries, highlightRank = null) {
     return;
   }
 
-  const medals = ['🥇', '🥈', '🥉'];
   entries.forEach((entry, idx) => {
     const rank = idx + 1;
     const li = document.createElement('li');
@@ -1084,7 +1427,7 @@ function renderLeaderboard(listEl, entries, highlightRank = null) {
 
     const rankEl = document.createElement('span');
     rankEl.className = 'board-rank';
-    rankEl.textContent = medals[idx] || String(rank);
+    rankEl.textContent = formatRankOrdinal(rank);
 
     const nameEl = document.createElement('span');
     nameEl.className = 'board-name';
@@ -1348,6 +1691,8 @@ function startFreeKickMode() {
   appMode = 'FREE_KICK';
   isFreeKickRound = false;
   setLabOpen(false);
+  setTitleBoardOpen(false);
+  setTitleGuideOpen(false);
   hideImpactCard();
 
   ui.overlayTitle.classList.add('hidden');
@@ -1482,6 +1827,8 @@ function startShotLab() {
   appMode = 'SHOT_LAB';
   isFreeKickRound = false;
   setLabOpen(false);
+  setTitleBoardOpen(false);
+  setTitleGuideOpen(false);
   hideImpactCard();
 
   ui.overlayTitle.classList.add('hidden');
@@ -1507,6 +1854,8 @@ function startPracticeMode(startWaveNum = 1) {
   appMode = 'PRACTICE';
   isFreeKickRound = false;
   setLabOpen(false);
+  setTitleBoardOpen(false);
+  setTitleGuideOpen(false);
   hideImpactCard();
 
   ui.overlayTitle.classList.add('hidden');
@@ -1535,6 +1884,8 @@ function startNewRun() {
   appMode = 'MATCH';
   isFreeKickRound = false;
   setLabOpen(false);
+  setTitleBoardOpen(false);
+  setTitleGuideOpen(false);
   hideImpactCard();
 
   const name = getActivePlayerName();
@@ -1565,6 +1916,8 @@ function returnToTitle() {
   isFreeKickRound = false;
   phase = 'TITLE';
   setLabOpen(false);
+  setTitleBoardOpen(false);
+  setTitleGuideOpen(false);
   fkTutorialOpen = false;
   ui.fkTutorialModal?.classList.add('hidden');
   hideImpactCard();
@@ -1591,20 +1944,32 @@ function returnToTitle() {
   ui.overlayTitle.classList.remove('hidden');
   syncFkGuideButton();
 
-  // Populate live pitch preview behind Title overlay
-  const spawned = defenderLineAI.spawnWave(1);
+  // Populate live pitch preview behind Title overlay (clean goal + GK showcase)
+  const spawned = defenderLineAI.spawnShotLab({
+    strikerX: 0,
+    distance: 18,
+    defenderMode: 'NONE',
+  });
   currentWave = 1;
   currentSpecialWave = null;
   stadium.setSpecialWave(null);
   stadium.setZoneMode(false);
   physics.resetRun(spawned.defenders);
+  physics.ballBody.position.set(TITLE_DEMO_SPOT.x, TITLE_DEMO_SPOT.y, TITLE_DEMO_SPOT.z);
+  physics.ballBody.velocity.set(0, 0, 0);
+  physics.ballBody.angularVelocity.set(0, 0, 0);
+  physics.ballBody.updateAABB();
   striker.reset(1);
   ballModel.clearTrail();
   rig.reset();
   rebuildActorModels(spawned.defenders, spawned.goalkeeper);
   syncPhysicsActors();
+  titleDemoTime = 0;
+  titleDemoLastCycle = -1;
 
-  renderLeaderboard(ui.titleLeaderboard, leaderboard.getEntries());
+  const entries = leaderboard.getEntries();
+  renderLeaderboard(ui.titleLeaderboard, entries);
+  renderTitleTicker(entries);
 }
 
 function enterGameOver() {
@@ -1627,7 +1992,7 @@ function enterGameOver() {
 
   ui.goRecordBadge.classList.toggle('hidden', !result.isNewBest);
   ui.goScore.textContent = result.summary.score.toLocaleString();
-  ui.goRankPill.textContent = result.rank ? `#${result.rank}` : 'TOP 10+';
+  ui.goRankPill.textContent = result.rank ? formatRankOrdinal(result.rank) : 'TOP 10+';
   ui.goName.textContent = result.summary.name;
   ui.goStatWave.textContent = `W${result.summary.wave}`;
   ui.goStatGoals.textContent = String(result.summary.goalsScored);
@@ -2475,11 +2840,79 @@ const loop = new GameLoop({
       }
     }
 
-    ballModel.sync(ballVisual, simDt * loop.timeScale, {
-      inZone: matchZoneActive,
-      isGoldenWave: appMode !== 'SHOT_LAB' && appMode !== 'FREE_KICK' && currentSpecialWave === 'GOLDEN',
-    });
-    syncActorVisuals(elapsedTime);
+    if (phase === 'TITLE') {
+      titleDemoTime += simDt;
+      const cycleIdx = Math.floor(titleDemoTime / TITLE_DEMO_CYCLE);
+      const demoT = titleDemoTime % TITLE_DEMO_CYCLE;
+      const demoSide = cycleIdx % 2 === 0 ? 1 : -1;
+      if (cycleIdx !== titleDemoLastCycle) {
+        ballModel.clearTrail();
+        titleDemoLastCycle = cycleIdx;
+      }
+
+      const demoBall = computeTitleDemoBall(demoT, demoSide);
+      ballModel.sync(demoBall, simDt, { inZone: false, isGoldenWave: false });
+
+      if (gkModel) {
+        const baseGk = defenderLineAI.getGoalkeeper();
+        let diveP = 0;
+        let reacting = false;
+        if (demoT >= 1.32 && demoT < 2.95) {
+          const rawP = Math.min(1, (demoT - 1.32) / 0.85);
+          diveP = 1 - Math.pow(1 - rawP, 3);
+          if (demoT > 2.55) {
+            diveP *= Math.max(0, 1 - (demoT - 2.55) / 0.38);
+          }
+          reacting = demoT < 2.75;
+        }
+        gkModel.sync(
+          {
+            ...baseGk,
+            x: -demoSide * 1.45 * diveP,
+            reacting,
+            diveDir: -demoSide,
+            diveProgress: diveP,
+          },
+          elapsedTime
+        );
+      }
+
+      camera.updateMatrixWorld();
+      const centerProj = _tmpBallCenter
+        .set(TITLE_DEMO_SPOT.x, TITLE_DEMO_SPOT.y, TITLE_DEMO_SPOT.z)
+        .project(camera);
+      const sideOffset = _tmpBallSide
+        .set(1, 0, 0)
+        .applyQuaternion(camera.quaternion)
+        .multiplyScalar(PITCH.ballRadius);
+      const edgeProj = _tmpBallEdge
+        .set(
+          TITLE_DEMO_SPOT.x + sideOffset.x,
+          TITLE_DEMO_SPOT.y + sideOffset.y,
+          TITLE_DEMO_SPOT.z + sideOffset.z
+        )
+        .project(camera);
+      const cw = window.innerWidth;
+      const ch = Math.max(1, window.innerHeight);
+      let ballScreen = null;
+      if (centerProj.z >= -1 && centerProj.z <= 1) {
+        const cx = (centerProj.x * 0.5 + 0.5) * cw;
+        const cy = (-centerProj.y * 0.5 + 0.5) * ch;
+        const ex = (edgeProj.x * 0.5 + 0.5) * cw;
+        const ey = (-edgeProj.y * 0.5 + 0.5) * ch;
+        ballScreen = { cx, cy, r: Math.hypot(ex - cx, ey - cy) };
+      }
+      drawTitleSwipeFlow(demoT, demoSide, ballScreen);
+    } else {
+      ballModel.sync(ballVisual, simDt * loop.timeScale, {
+        inZone: matchZoneActive,
+        isGoldenWave: appMode !== 'SHOT_LAB' && appMode !== 'FREE_KICK' && currentSpecialWave === 'GOLDEN',
+      });
+      syncActorVisuals(elapsedTime);
+      if (titleDemoDirty) {
+        clearTitleDemoCanvas();
+      }
+    }
 
     const tel = defenderLineAI.getLaneTelemetry(striker.x, striker.z);
     if (phase === 'DRIBBLE' || phase === 'WAVE_INTRO') {
@@ -2514,28 +2947,68 @@ gestureCanvas.addEventListener('touchmove', preventTouchScroll, { passive: false
 // ---------------------------------------------------------------------------
 const initialName = loadSavedName();
 ui.playerNameInput.value = initialName;
-syncProfileChipHighlight(initialName);
-
-for (const chip of ui.profileChips) {
-  chip.addEventListener('click', () => {
-    const name = chip.dataset.name || '형';
-    ui.playerNameInput.value = name;
-    savePlayerName(name);
-    syncProfileChipHighlight(name);
-    sound.unlock();
-    sound.haptic(12);
-  });
-}
 
 ui.playerNameInput.addEventListener('input', () => {
   const val = ui.playerNameInput.value.trim();
-  syncProfileChipHighlight(val);
-  if (val) savePlayerName(val);
+  savePlayerName(val);
 });
 
 ui.btnStart.addEventListener('click', startNewRun);
-ui.btnPractice.addEventListener('click', () => startPracticeMode(1));
+if (ui.btnPractice) {
+  ui.btnPractice.addEventListener('click', () => startPracticeMode(1));
+}
 ui.btnShotLab.addEventListener('click', startShotLab);
+if (ui.btnFreeKick) {
+  ui.btnFreeKick.addEventListener('click', startFreeKickMode);
+}
+if (ui.btnTitleGuide) {
+  ui.btnTitleGuide.addEventListener('click', () => {
+    sound.unlock();
+    sound.haptic(10);
+    setTitleGuideOpen(true);
+  });
+}
+if (ui.btnTitleGuideClose) {
+  ui.btnTitleGuideClose.addEventListener('click', () => setTitleGuideOpen(false));
+}
+if (ui.titleGuideSheet) {
+  ui.titleGuideSheet.addEventListener('click', (e) => {
+    if (e.target === ui.titleGuideSheet) {
+      setTitleGuideOpen(false);
+    }
+  });
+}
+if (ui.titleTickerViewport) {
+  const openBoardFromTicker = () => {
+    sound.unlock();
+    sound.haptic(10);
+    setTitleBoardOpen(true);
+  };
+  ui.titleTickerViewport.addEventListener('click', openBoardFromTicker);
+  ui.titleTickerViewport.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openBoardFromTicker();
+    }
+  });
+}
+if (ui.btnTitleBoard) {
+  ui.btnTitleBoard.addEventListener('click', () => {
+    sound.unlock();
+    sound.haptic(10);
+    setTitleBoardOpen(true);
+  });
+}
+if (ui.btnTitleBoardClose) {
+  ui.btnTitleBoardClose.addEventListener('click', () => setTitleBoardOpen(false));
+}
+if (ui.titleBoardSheet) {
+  ui.titleBoardSheet.addEventListener('click', (e) => {
+    if (e.target === ui.titleBoardSheet) {
+      setTitleBoardOpen(false);
+    }
+  });
+}
 ui.btnShotLabHome.addEventListener('click', returnToTitle);
 ui.btnHudHome.addEventListener('click', returnToTitle);
 ui.btnWavePrev.addEventListener('click', () => {
@@ -2753,6 +3226,11 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.key === 'Escape' && (titleBoardOpen || titleGuideOpen)) {
+    setTitleBoardOpen(false);
+    setTitleGuideOpen(false);
+    return;
+  }
   if (e.code === 'KeyL') {
     setLabOpen(!labOpen);
   } else if (e.code === 'KeyM') {
@@ -2776,6 +3254,7 @@ function handleResize() {
   renderer.setSize(w, h);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   gesture.resize();
+  resizeTitleDemoCanvas();
 }
 
 window.addEventListener('resize', handleResize);
