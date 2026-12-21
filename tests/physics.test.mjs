@@ -419,4 +419,61 @@ test('shootWithImpact emits whiff event quickly for WHIFF strikes', () => {
   assert.equal(events.some((e) => e.type === 'goal' || e.type === 'wide'), false);
 });
 
+test('syncDefenderBody baseY raises collider so low balls pass underneath and high balls hit jumped wall', () => {
+  const height = 1.85;
+  const jumpY = 0.68;
+
+  // Verify exact collider center Y and NaN fallback
+  const pw = new PhysicsWorld();
+  pw.resetRun([{ id: 'wall-1', x: 0, z: -22, radius: 0.62, height, active: true, baseY: jumpY }]);
+  assert.ok(
+    Math.abs(pw.defenderBodies.get('wall-1').body.position.y - (jumpY + height / 2)) < 1e-6,
+    'resetRun should forward baseY to syncDefenderBody'
+  );
+  pw.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, NaN);
+  assert.ok(
+    Math.abs(pw.defenderBodies.get('wall-1').body.position.y - height / 2) < 1e-6,
+    'non-finite baseY should fall back to 0'
+  );
+
+  // Case 1: Low rolling ball passes cleanly underneath jumped wall (bottom at 0.68m, ball top at 0.68m)
+  pw.resetRun([]);
+  pw.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, jumpY);
+  pw.inFlight = true;
+  pw.ballBody.collisionFilterMask = pw.ballBody.collisionFilterMask | GROUP_DEFENDER;
+  pw.ballBody.position.set(0, PITCH.ballRadius, -18);
+  pw.ballBody.velocity.set(0, 0, -25);
+  pw.ballBody.updateAABB();
+  const underEvents = stepUntil(pw, 90, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'blocked' || e.type === 'goal')
+  );
+  assert.equal(underEvents.some((e) => e.type === 'blocked'), false, 'low ball should pass under jumped wall');
+  assert.equal(underEvents.some((e) => e.type === 'goal'), true, 'low ball should score underneath jumped wall');
+
+  // Case 2: High ball clears grounded wall (baseY = 0, top = 1.85m)...
+  const pwGround = new PhysicsWorld();
+  pwGround.resetRun([]);
+  pwGround.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, 0);
+  pwGround.shootWithImpact({ x: 0, y: 0, z: -14 }, { speed: 25, loft: 9.0, curve: 0, contactGrade: 'PURE' });
+  const groundEvents = stepUntil(pwGround, 120, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'blocked' || e.type === 'goal' || e.type === 'wide')
+  );
+  assert.equal(groundEvents.some((e) => e.type === 'blocked'), false, 'high ball should clear grounded wall');
+
+  // ...but is physically BLOCKED by the jumped wall (baseY = 0.68, top = 2.53m)
+  const pwJump = new PhysicsWorld();
+  pwJump.resetRun([]);
+  pwJump.syncDefenderBody('wall-1', 0, -22, 0.62, height, true, jumpY);
+  assert.ok(
+    Math.abs(pwJump.defenderBodies.get('wall-1').body.position.y - (jumpY + height / 2)) < 1e-6
+  );
+  pwJump.shootWithImpact({ x: 0, y: 0, z: -14 }, { speed: 25, loft: 9.0, curve: 0, contactGrade: 'PURE' });
+  const jumpEvents = stepUntil(pwJump, 120, 1 / 60, (ev) =>
+    ev.some((e) => e.type === 'blocked' || e.type === 'goal' || e.type === 'wide')
+  );
+  const blocked = jumpEvents.find((e) => e.type === 'blocked');
+  assert.ok(blocked, `high ball should hit jumped wall (events: ${JSON.stringify(jumpEvents)})`);
+  assert.equal(blocked.defenderId, 'wall-1');
+});
+
 

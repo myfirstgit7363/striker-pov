@@ -411,7 +411,8 @@ export class PhysicsWorld {
         def.z ?? 0,
         def.radius ?? 0.62,
         def.height ?? 1.85,
-        def.active !== false
+        def.active !== false,
+        def.baseY ?? 0
       );
     }
 
@@ -601,7 +602,8 @@ export class PhysicsWorld {
   /**
    * Creates or updates a kinematic defender collider. Uses >=0.90m Z depth to prevent tunneling.
    */
-  syncDefenderBody(id, x, z, radius = 0.62, height = 1.85, active = true) {
+  syncDefenderBody(id, x, z, radius = 0.62, height = 1.85, active = true, baseY = 0) {
+    const safeBaseY = Number.isFinite(baseY) ? baseY : 0;
     const width = radius * 2.05;
     const depth = 0.9;
 
@@ -634,7 +636,7 @@ export class PhysicsWorld {
       entry.body.collisionFilterGroup = 0;
       entry.body.collisionFilterMask = 0;
     } else {
-      entry.body.position.set(x, height / 2, z);
+      entry.body.position.set(x, safeBaseY + height / 2, z);
       entry.body.collisionFilterGroup = GROUP_DEFENDER;
       entry.body.collisionFilterMask = GROUP_BALL;
     }

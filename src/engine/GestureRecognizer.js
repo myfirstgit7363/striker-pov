@@ -221,7 +221,20 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
   // Step A: Exact closest segment hit against (cx, cy)
   const { hitX, hitY, hitSegIdx, impactIdx } = findClosestHitOnBounds(pts, bounds);
   const u = (hitX - cx) / r; // - left edge, + right edge
-  const v = (cy - hitY) / r; // - bottom of ball, + top of ball (screen +Y is down)
+  const closestV = (cy - hitY) / r; // - bottom of ball, + top of ball (screen +Y is down)
+
+  // Blend touch-down entry point when player starts directly on/near the ball (<= 1.25 * r),
+  // preserving closestV = 0 for full-swing strokes starting far outside the ball.
+  const entryDist = Math.hypot(pts[0].x - cx, pts[0].y - cy);
+  let v = closestV;
+  if (entryDist <= 1.25 * r) {
+    const entryV = (cy - pts[0].y) / r;
+    const strokeDx = pts[pts.length - 1].x - pts[0].x;
+    const strokeDy = pts[pts.length - 1].y - pts[0].y;
+    const isMostlyVertical = Math.abs(strokeDy) > Math.abs(strokeDx) * 1.1;
+    const entryWeight = entryDist <= 1.15 * r && isMostlyVertical ? 0.65 : 0.55;
+    v = clamp(closestV * (1 - entryWeight) + entryV * entryWeight, -1.2, 1.2);
+  }
   const radial = Math.hypot(u, v);
 
   // Locate first movement past 14px so initial stationary backswing hold is excluded from dwell
@@ -369,8 +382,16 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
     -1.15,
     1.15
   );
-  const quality = Math.round(
-    clamp(cosContact * (0.52 + 0.48 * followThrough) * (overcharged ? 0.72 : 1.0) * 100, 5, 100)
+  let quality = Math.round(
+    clamp(
+      cosContact *
+        (0.52 + 0.48 * followThrough) *
+        (overcharged ? 0.72 : 1.0) *
+        clamp(0.45 + 0.55 * swingRatio, 0.45, 1.0) *
+        100,
+      5,
+      100
+    )
   );
 
   let contactGrade = 'CLEAN';
@@ -391,6 +412,10 @@ export function analyzeImpactStroke(points, ballBounds = null, holdMs = 0) {
     quality >= 82
   ) {
     contactGrade = 'PURE';
+  }
+
+  if (contactGrade === 'MISHIT') {
+    quality = Math.min(quality, 58);
   }
 
   const speedKmh = Math.round(speed * 3.6);
@@ -590,11 +615,21 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
     };
   }
 
-  // 4. CUT: single horizontal swipe
+  // 4. CUT: single horizontal swipe scaled by drag length and speed
   if (isHorizontalCut) {
+    const hasRealTimestamps =
+      Number.isFinite(start.t) && Number.isFinite(end.t) && end.t > start.t;
+    const durationMs = hasRealTimestamps ? Math.max(40, end.t - start.t) : 160;
+    const distNorm = clamp((Math.abs(dx) - 42) / 150, 0.35, 1.35);
+    const speedPxS = Math.abs(dx) / (durationMs / 1000);
+    const speedBoost = clamp((speedPxS - 320) / 1400, -0.1, 0.25);
+    const touchStrength = clamp(distNorm * 0.88 + speedBoost + 0.08, 0.35, 1.35);
+    const isHeavyTouch = touchStrength >= 0.92;
     return {
       type: 'CUT',
       direction: dx > 0 ? 1 : -1,
+      touchStrength,
+      isHeavyTouch,
     };
   }
 

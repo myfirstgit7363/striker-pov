@@ -176,6 +176,7 @@ export class PlayerModel {
         ? new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
         : skinMat;
     const armOffsetX = torsoW / 2 + 0.095;
+    this._armOffsetX = armOffsetX;
     this.leftArmPivot = createArmPivot(-armOffsetX, jerseyMat, handMat, this.role === 'GK');
     this.rightArmPivot = createArmPivot(armOffsetX, jerseyMat, handMat, this.role === 'GK');
     this.bodyPivot.add(this.leftArmPivot, this.rightArmPivot);
@@ -201,6 +202,7 @@ export class PlayerModel {
 
     // 6. Foot telegraph warning ring (pulsing when state.warning === true)
     const warnColor = this.role === 'BLOCKER' ? 0xc084fc : 0xfef08a;
+    this._baseWarnColor = warnColor;
     this.warningRing = new THREE.Mesh(
       new THREE.RingGeometry(0.62, 0.86, 28),
       new THREE.MeshBasicMaterial({
@@ -269,8 +271,11 @@ export class PlayerModel {
    */
   sync(state = {}, timeSec = 0) {
     const px = state.pos?.x ?? state.x ?? 0;
-    const py = state.pos?.y ?? state.y ?? 0;
     const pz = state.pos?.z ?? state.z ?? 0;
+    const jumping = Boolean(state.jumping);
+    const sliding = Boolean(state.sliding);
+    const rawY = state.pos?.y ?? state.y;
+    const py = jumping && Number.isFinite(rawY) ? rawY : 0;
     this.root.position.set(px, py, pz);
 
     // Local front is +Z (facing attacking striker coming from +Z)
@@ -297,23 +302,43 @@ export class PlayerModel {
     const stunTimer = state.stunTimer ?? 0;
     const beaten = Boolean(state.beaten);
     const warning = Boolean(state.warning);
+    const angleClosing = Boolean(state.angleClosing);
+    const effectiveRole =
+      typeof state.role === 'string' && state.role.length > 0
+        ? state.role.toUpperCase()
+        : this.role;
     const diveProgress = THREE.MathUtils.clamp(state.diveProgress ?? 0, 0, 1);
     const diveDir = state.diveDir ? Math.sign(state.diveDir) : 1;
+    const isDiving = this.role === 'GK' && diveProgress > 0.01;
 
-    // Reset base pivot rotations
+    // Reset base pivot positions, rotations, turf-pinned FX offsets, and ring colors
     this.bodyPivot.position.set(0, 0, 0);
     this.bodyPivot.rotation.set(0, 0, 0);
     this.headGroup.rotation.set(0, 0, 0);
+    this.leftArmPivot.position.set(-this._armOffsetX, 1.44, 0);
+    this.rightArmPivot.position.set(this._armOffsetX, 1.44, 0);
     this.leftArmPivot.rotation.set(0, 0, 0);
     this.rightArmPivot.rotation.set(0, 0, 0);
+    this.leftLegPivot.position.set(-0.14, 0.62, 0);
+    this.rightLegPivot.position.set(0.14, 0.62, 0);
     this.leftLegPivot.rotation.set(0, 0, 0);
     this.rightLegPivot.rotation.set(0, 0, 0);
+    this._shadow.position.y = 0.024 - py;
+    this.warningRing.position.y = 0.042 - py;
+    this._warningPulseRing.position.y = 0.038 - py;
+    this.warningRing.material.color.setHex(this._baseWarnColor);
+    this._warningPulseRing.material.color.setHex(ROLE_PALETTES[this.role].jersey);
 
     // Default emissive reset
-    this._jerseyMat.emissive.setHex(warning ? ROLE_PALETTES[this.role].jersey : 0x000000);
-    this._jerseyMat.emissiveIntensity = warning ? 0.25 + 0.2 * Math.sin(timeSec * 16) : 0;
+    if (sliding && stunTimer <= 0 && !beaten) {
+      this._jerseyMat.emissive.setHex(0xef4444);
+      this._jerseyMat.emissiveIntensity = 0.3 + 0.22 * Math.sin(timeSec * 24);
+    } else {
+      this._jerseyMat.emissive.setHex(warning ? ROLE_PALETTES[this.role].jersey : 0x000000);
+      this._jerseyMat.emissiveIntensity = warning ? 0.25 + 0.2 * Math.sin(timeSec * 16) : 0;
+    }
 
-    if (this.role === 'GK' && diveProgress > 0.01) {
+    if (isDiving) {
       // Full dramatic lateral flying GK dive
       const arc = Math.sin(diveProgress * Math.PI);
       this.bodyPivot.position.y = 0.28 + arc * 0.62;
@@ -366,6 +391,57 @@ export class PlayerModel {
       this.dizzyHalo.visible = false;
       this._shadow.scale.setScalar(0.95);
       this._shadow.material.opacity = 0.26;
+    } else if (sliding) {
+      // Aggressive feet-first slide tackle toward +Z local front (pitch back, right leg leads)
+      this.bodyPivot.position.set(0, 0.24, 0.42);
+      this.bodyPivot.rotation.x = -1.12;
+      this.headGroup.rotation.x = 0.65;
+      // Right lead leg extends straight forward along +Z (total rx = -1.12 - 0.18 = -1.30 rad)
+      this.rightLegPivot.rotation.set(-0.18, 0, 0.06);
+      // Left trailing leg tucked underneath/to the side above the turf
+      this.leftLegPivot.rotation.set(0.42, 0, -0.78);
+      // Arms flared wide out for balance
+      this.leftArmPivot.rotation.set(0.45, 0, -1.18);
+      this.rightArmPivot.rotation.set(0.35, 0, 1.18);
+      this.dizzyHalo.visible = false;
+      this._shadow.scale.set(1.25, 1.95, 1);
+      this._shadow.material.opacity = 0.42;
+    } else if (jumping) {
+      // Classic free-kick wall jump: arms tucked tightly across front torso, legs straight/snug
+      this.bodyPivot.position.y = -0.05;
+      this.bodyPivot.rotation.x = 0.04;
+      this.headGroup.rotation.x = 0.14;
+      this.leftArmPivot.position.set(-this._armOffsetX + 0.04, 1.42, 0.08);
+      this.rightArmPivot.position.set(this._armOffsetX - 0.04, 1.42, 0.05);
+      this.leftArmPivot.rotation.set(-0.72, 0, 0.66);
+      this.rightArmPivot.rotation.set(-0.66, 0, -0.66);
+      this.leftLegPivot.position.set(-0.12, 0.62, 0);
+      this.rightLegPivot.position.set(0.12, 0.62, 0);
+      this.leftLegPivot.rotation.set(-0.16, 0, 0.03);
+      this.rightLegPivot.rotation.set(-0.16, 0, -0.03);
+      this.dizzyHalo.visible = false;
+      const airScale = Math.max(0.5, 1.0 - py * 0.35);
+      this._shadow.scale.setScalar(airScale);
+      this._shadow.material.opacity = Math.max(0.14, 0.38 - py * 0.18);
+    } else if (effectiveRole === 'GK' && angleClosing) {
+      // GK starfish angle-closing 1v1 stance: low CG, wide arms (±1.08 rad), wide legs
+      this.bodyPivot.position.y = -0.10;
+      this.bodyPivot.rotation.x = 0.16;
+      this.headGroup.rotation.x = -0.14;
+      this.leftArmPivot.rotation.z = -1.08;
+      this.rightArmPivot.rotation.z = 1.08;
+      this.leftArmPivot.rotation.x = -0.28 + Math.sin(timeSec * 6.0) * 0.08;
+      this.rightArmPivot.rotation.x = -0.28 - Math.sin(timeSec * 6.0) * 0.08;
+      const shuffle = Math.sin(this._runCycle) * 0.22 * runRatio;
+      this.leftLegPivot.position.set(-0.18, 0.62, 0);
+      this.rightLegPivot.position.set(0.18, 0.62, 0);
+      this.leftLegPivot.rotation.x = shuffle;
+      this.rightLegPivot.rotation.x = -shuffle;
+      this.leftLegPivot.rotation.z = -0.34;
+      this.rightLegPivot.rotation.z = 0.34;
+      this.dizzyHalo.visible = false;
+      this._shadow.scale.set(1.48, 0.96, 1);
+      this._shadow.material.opacity = 0.44;
     } else if (this.role === 'BLOCKER') {
       // Wide blocking wall stance with arms spread outward
       const bounce = Math.sin(this._runCycle * 1.1) * 0.045;
@@ -416,18 +492,30 @@ export class PlayerModel {
       this._shadow.material.opacity = 0.38;
     }
 
-    // Pulsing foot telegraph warning ring when attacking tackle window is active
-    const showWarn = warning && stunTimer <= 0 && !beaten;
+    // Pulsing foot telegraph warning ring when attacking tackle window or slide tackle is active
+    const showWarn = (warning || sliding) && stunTimer <= 0 && !beaten;
     this.warningRing.visible = showWarn;
     this._warningPulseRing.visible = showWarn;
     if (showWarn) {
-      const p = 0.5 + 0.5 * Math.sin(timeSec * 18);
-      this.warningRing.scale.setScalar(0.95 + p * 0.18);
-      this.warningRing.material.opacity = 0.55 + p * 0.4;
+      if (sliding) {
+        this.warningRing.material.color.setHex(0xff2442);
+        this._warningPulseRing.material.color.setHex(0xef4444);
+        const p = 0.5 + 0.5 * Math.sin(timeSec * 26);
+        this.warningRing.scale.setScalar(1.0 + p * 0.3);
+        this.warningRing.material.opacity = 0.72 + p * 0.28;
 
-      const wave = (timeSec * 2.6) % 1;
-      this._warningPulseRing.scale.setScalar(0.85 + wave * 0.85);
-      this._warningPulseRing.material.opacity = (1 - wave) * 0.65;
+        const wave = (timeSec * 4.2) % 1;
+        this._warningPulseRing.scale.setScalar(0.9 + wave * 1.1);
+        this._warningPulseRing.material.opacity = (1 - wave) * 0.85;
+      } else {
+        const p = 0.5 + 0.5 * Math.sin(timeSec * 18);
+        this.warningRing.scale.setScalar(0.95 + p * 0.18);
+        this.warningRing.material.opacity = 0.55 + p * 0.4;
+
+        const wave = (timeSec * 2.6) % 1;
+        this._warningPulseRing.scale.setScalar(0.85 + wave * 0.85);
+        this._warningPulseRing.material.opacity = (1 - wave) * 0.65;
+      }
     }
   }
 

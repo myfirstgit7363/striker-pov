@@ -58,10 +58,47 @@ test('three-quarter oval stroke still classifies as MARSEILLE_TURN', () => {
 
 test('horizontal left and right swipes classify as CUT', () => {
   const left = classifyStroke(makeLine(260, 320, 140, 315, 8));
-  assert.deepEqual(left, { type: 'CUT', direction: -1 });
+  assert.equal(left?.type, 'CUT');
+  assert.equal(left?.direction, -1);
+  assert.equal(typeof left?.touchStrength, 'number');
+  assert.equal(typeof left?.isHeavyTouch, 'boolean');
 
   const right = classifyStroke(makeLine(140, 320, 260, 325, 8));
-  assert.deepEqual(right, { type: 'CUT', direction: 1 });
+  assert.equal(right?.type, 'CUT');
+  assert.equal(right?.direction, 1);
+  assert.equal(typeof right?.touchStrength, 'number');
+  assert.equal(typeof right?.isHeavyTouch, 'boolean');
+});
+
+test('CUT scales touchStrength and isHeavyTouch by drag length and speed', () => {
+  const shortCut = classifyStroke(makeTimedLine(150, 320, 205, 320, 5, 32)); // dx=55 in 160ms
+  assert.equal(shortCut?.type, 'CUT');
+  assert.equal(shortCut?.direction, 1);
+  assert.ok(
+    shortCut.touchStrength >= 0.35 && shortCut.touchStrength < 0.75,
+    `expected short CUT touchStrength < 0.75, got ${shortCut.touchStrength}`
+  );
+  assert.equal(shortCut.isHeavyTouch, false);
+
+  const heavyCut = classifyStroke(makeTimedLine(100, 320, 310, 320, 8, 20)); // dx=210 in 160ms
+  assert.equal(heavyCut?.type, 'CUT');
+  assert.equal(heavyCut?.direction, 1);
+  assert.ok(
+    heavyCut.touchStrength >= 0.92 && heavyCut.touchStrength <= 1.35,
+    `expected heavy CUT touchStrength >= 0.92, got ${heavyCut.touchStrength}`
+  );
+  assert.equal(heavyCut.isHeavyTouch, true);
+
+  // Missing timestamps fall back to 160ms cleanly
+  const noTimeHeavy = classifyStroke([
+    { x: 310, y: 320 },
+    { x: 205, y: 320 },
+    { x: 100, y: 320 },
+  ]);
+  assert.equal(noTimeHeavy?.type, 'CUT');
+  assert.equal(noTimeHeavy?.direction, -1);
+  assert.ok(noTimeHeavy.touchStrength >= 0.92);
+  assert.equal(noTimeHeavy.isHeavyTouch, true);
 });
 
 test('single horizontal zigzag stroke classifies as PHANTOM_DRIBBLE', () => {
@@ -86,7 +123,8 @@ test('single horizontal zigzag stroke classifies as PHANTOM_DRIBBLE', () => {
 
 test('rapid opposite two-swipe within 300ms classifies as PHANTOM_DRIBBLE', () => {
   const firstCut = classifyStroke(makeLine(220, 300, 120, 300, 6), null, 1000);
-  assert.deepEqual(firstCut, { type: 'CUT', direction: -1 });
+  assert.equal(firstCut?.type, 'CUT');
+  assert.equal(firstCut?.direction, -1);
 
   const secondRapid = classifyStroke(
     makeLine(120, 300, 220, 300, 6),
@@ -101,7 +139,8 @@ test('rapid opposite two-swipe within 300ms classifies as PHANTOM_DRIBBLE', () =
     { direction: firstCut.direction, time: 1000 },
     1500
   );
-  assert.deepEqual(secondLate, { type: 'CUT', direction: 1 });
+  assert.equal(secondLate?.type, 'CUT');
+  assert.equal(secondLate?.direction, 1);
 
   // Same direction within 300ms stays a normal CUT
   const sameDir = classifyStroke(
@@ -109,7 +148,8 @@ test('rapid opposite two-swipe within 300ms classifies as PHANTOM_DRIBBLE', () =
     { direction: firstCut.direction, time: 1000 },
     1250
   );
-  assert.deepEqual(sameDir, { type: 'CUT', direction: -1 });
+  assert.equal(sameDir?.type, 'CUT');
+  assert.equal(sameDir?.direction, -1);
 });
 
 test('straight upward swipe classifies as SHOOT with curve === 0', () => {
@@ -425,10 +465,14 @@ test('IMPACT_STRIKE still classifies CUT, MARSEILLE_TURN, and PHANTOM_DRIBBLE cl
   const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, holdMs: 0 };
 
   const cutLeft = classifyStroke(makeTimedLine(280, 500, 140, 495, 8, 16), null, 1000, opts);
-  assert.deepEqual(cutLeft, { type: 'CUT', direction: -1 });
+  assert.equal(cutLeft?.type, 'CUT');
+  assert.equal(cutLeft?.direction, -1);
+  assert.equal(typeof cutLeft?.touchStrength, 'number');
 
   const cutRight = classifyStroke(makeTimedLine(140, 500, 280, 505, 8, 16), null, 1000, opts);
-  assert.deepEqual(cutRight, { type: 'CUT', direction: 1 });
+  assert.equal(cutRight?.type, 'CUT');
+  assert.equal(cutRight?.direction, 1);
+  assert.equal(typeof cutRight?.touchStrength, 'number');
 
   const circle = classifyStroke(makeCircle(200, 400, 50, 24, 1), null, 1000, opts);
   assert.deepEqual(circle, { type: 'MARSEILLE_TURN', spinDir: 1 });
@@ -545,3 +589,44 @@ test('analyzeImpactStroke handles single-point and missing timestamps safely', (
   assert.equal(noTime.shotStyle, 'IMPACT_STRIKE');
   assert.equal(noTime.impact.swingPoints.length, 14);
 });
+
+test('IMPACT_STRIKE bottom-entry swipe through center chips high and top-entry drives low', () => {
+  // Touch bottom of ball (y = cy + 0.75 * r) and flick straight up past center
+  const bottomEntry = makeTimedLine(
+    BALL.cx,
+    BALL.cy + BALL.r * 0.75,
+    BALL.cx,
+    BALL.cy - 140,
+    10,
+    12
+  );
+  const chipRes = analyzeImpactStroke(bottomEntry, BALL, 0);
+  assert.ok(chipRes.impact.v <= -0.45, `expected v <= -0.45, got ${chipRes.impact.v}`);
+  assert.ok(chipRes.loft > 7.0, `expected chip loft > 7.0, got ${chipRes.loft}`);
+
+  // Touch top of ball (y = cy - 0.55 * r) and drive straight up/forward
+  const topEntry = makeTimedLine(
+    BALL.cx,
+    BALL.cy - BALL.r * 0.55,
+    BALL.cx,
+    BALL.cy - 160,
+    10,
+    12
+  );
+  const driveRes = analyzeImpactStroke(topEntry, BALL, 0);
+  assert.ok(driveRes.impact.v >= 0.35, `expected v >= 0.35, got ${driveRes.impact.v}`);
+  assert.ok(driveRes.loft < 4.0, `expected low driven loft < 4.0, got ${driveRes.loft}`);
+});
+
+test('IMPACT_STRIKE slow center swipe returns MISHIT with honest quality <= 58', () => {
+  // 260px over 960ms -> ~271 px/s (< 420)
+  const slowCenter = makeTimedLine(BALL.cx, BALL.cy + 110, BALL.cx, BALL.cy - 150, 12, 80);
+  const res = analyzeImpactStroke(slowCenter, BALL, 0);
+  assert.ok(
+    res.impact.impactSpeedPxS < 420,
+    `expected slow speed < 420, got ${res.impact.impactSpeedPxS}`
+  );
+  assert.equal(res.contactGrade, 'MISHIT');
+  assert.ok(res.impact.quality <= 58, `expected quality <= 58, got ${res.impact.quality}`);
+});
+
