@@ -1306,3 +1306,55 @@ test('sloppy scribble PHANTOM, skill cooldowns, and rapid CUT spam expose ball, 
   assert.equal(striker.getState().dribbleFatigued, true);
 });
 
+test('ScoreComboManager prevents repeated Golden Wave heart-heal on retries, full hearts, and back-to-back Free Kick Bonus heal', () => {
+  const mgr = new ScoreComboManager(new LeaderboardStore(createMemoryStorage()));
+  mgr.startNewGame('TEST');
+
+  // 1. Full hearts (3/3) at Wave 3 -> not eligible
+  mgr.wave = 3;
+  assert.equal(mgr.isGoldenHealEligible(3), false);
+  assert.equal(mgr.getSnapshot().goldenHealEligible, false);
+
+  // 2. Dying on Wave 3 disables Golden heal on retry of Wave 3
+  mgr.recordMiss('WIDE'); // hearts 3 -> 2, goldenFailedWave = 3
+  assert.equal(mgr.hearts, 2);
+  assert.equal(mgr.goldenFailedWave, 3);
+  assert.equal(mgr.isGoldenHealEligible(3), false);
+  const retryGoal = mgr.recordGoal({ distance: 20, isSpecialWave: 'GOLDEN' });
+  assert.equal(retryGoal.healedHeart, false);
+  assert.equal(retryGoal.hearts, 2);
+
+  // 3. Healing in Free Kick Bonus after Wave 2 (wave already incremented to 3) blocks Golden heal on Wave 3
+  mgr.startNewGame('TEST');
+  mgr.recordGoal({ distance: 18 }); // wave 1 -> 2
+  mgr.recordMiss('SAVED'); // hearts 3 -> 2 (wave 2)
+  mgr.recordMiss('SAVED'); // hearts 2 -> 1 (wave 2)
+  mgr.recordGoal({ distance: 18 }); // wave 2 -> 3
+  const fkHeal = mgr.recordFreeKickGoal({ distance: 21, curve: 0.5 });
+  assert.equal(fkHeal.healedHeart, true);
+  assert.equal(mgr.hearts, 2);
+  assert.equal(mgr.lastHealedWave, 3);
+  assert.equal(mgr.isGoldenHealEligible(3), false);
+
+  const w3Miss1 = mgr.recordMiss('TACKLED'); // hearts 2 -> 1
+  assert.equal(w3Miss1.gameOver, false);
+  assert.equal(mgr.isGoldenHealEligible(3), false);
+  const w3Miss2 = mgr.recordMiss('TACKLED'); // hearts 1 -> 0
+  assert.equal(w3Miss2.gameOver, true);
+
+  // 4. Missing Free Kick Bonus after Wave 2 keeps Wave 3 1st attempt eligible to heal once
+  mgr.startNewGame('TEST');
+  mgr.recordGoal({ distance: 18 }); // wave 1 -> 2
+  mgr.recordMiss('WIDE'); // hearts 3 -> 2
+  mgr.recordMiss('WIDE'); // hearts 2 -> 1
+  mgr.recordGoal({ distance: 18 }); // wave 2 -> 3 (FK bonus missed, no heal)
+  assert.equal(mgr.wave, 3);
+  assert.equal(mgr.hearts, 1);
+  assert.equal(mgr.isGoldenHealEligible(3), true);
+  const w3Golden = mgr.recordGoal({ distance: 20, isSpecialWave: 'GOLDEN' });
+  assert.equal(w3Golden.healedHeart, true);
+  assert.equal(w3Golden.hearts, 2);
+  assert.equal(w3Golden.wave, 4);
+});
+
+

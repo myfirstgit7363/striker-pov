@@ -1561,6 +1561,13 @@ function startWave(waveNum) {
   const spawned = defenderLineAI.spawnWave(waveNum);
   currentWave = waveNum;
   currentSpecialWave = spawned.isSpecialWave;
+  if (
+    appMode === 'MATCH' &&
+    currentSpecialWave === 'GOLDEN' &&
+    !score.isGoldenHealEligible(waveNum)
+  ) {
+    currentSpecialWave = null;
+  }
 
   stadium.setSpecialWave(currentSpecialWave);
   stadium.setZoneMode(score.inZone);
@@ -2261,6 +2268,7 @@ function getShotTelemetryFallback(meta = null) {
 }
 
 function handleMiss(reason, detail = {}) {
+  if (phase === 'RESOLUTION' || phase === 'GAME_OVER' || phase === 'TITLE') return;
   gesture.setEnabled(false);
   slowMoTimer = 0;
   resolutionTimeScaleTimer = 0;
@@ -2408,7 +2416,9 @@ function handleMiss(reason, detail = {}) {
     kicker,
     title,
     sub,
-    chips: missRes.gameOver ? [{ label: 'GAME OVER', tone: 'magenta' }] : [],
+    chips: missRes.gameOver
+      ? [{ label: 'GAME OVER', tone: 'magenta' }]
+      : [{ label: `♥ ${missRes.hearts} LEFT`, tone: 'amber' }],
   });
 
   phase = 'RESOLUTION';
@@ -2419,6 +2429,7 @@ function handleMiss(reason, detail = {}) {
 }
 
 function handleGoalEvent(meta) {
+  if (phase === 'RESOLUTION' || phase === 'GAME_OVER' || phase === 'TITLE') return;
   gesture.setEnabled(false);
   slowMoTimer = 0;
 
