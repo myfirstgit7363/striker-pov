@@ -74,28 +74,64 @@
       </div>
     </header>
 
-    <!-- Compact Shot Lab Top Bar -->
+    <!-- Compact Collapsible Shot Lab Top Bar -->
     <header id="shot-lab-top" class="shot-lab-top hidden" aria-live="polite">
       <div class="shot-lab-top-row">
         <span class="shot-lab-badge">🎯 SHOT LAB</span>
         <div class="hud-toolbar">
+          <button id="btn-lab-fk-guide" class="lab-fk-header-btn hidden" type="button" aria-label="프리킥 타점 가이드">? 가이드</button>
+          <button id="btn-lab-options" class="lab-toggle-btn" type="button" aria-expanded="false" aria-controls="shot-lab-panel">옵션 ▾</button>
           <button id="btn-lab-mute" class="icon-btn" type="button" aria-label="Toggle Sound" title="Sound">🔊</button>
           <button id="btn-lab-physics" class="icon-btn" type="button" aria-label="Physics Lab" title="Physics Lab (L)">⚡</button>
           <button id="btn-shot-lab-home" class="lab-home-btn" type="button" aria-label="Back to Home">HOME</button>
         </div>
       </div>
       <div class="shot-lab-tele-row">
-        <div id="shot-lab-telemetry" class="shot-lab-telemetry">D 임팩트 · SWIPE TO SHOOT</div>
+        <div id="shot-lab-telemetry" class="shot-lab-telemetry">D 임팩트 · 중 · 20m · 이동</div>
       </div>
+      <section id="shot-lab-panel" class="shot-lab-panel hidden" aria-label="Shot Lab Controls">
+        <div class="lab-panel-row lab-style-row">
+          <div class="lab-segmented" role="group" aria-label="Swipe Shot Style">
+            <button class="lab-chip lab-style-chip" type="button" data-shot-style="ANGLE_CURL">A 방향</button>
+            <button class="lab-chip lab-style-chip" type="button" data-shot-style="ARC_DRAW">B 궤적</button>
+            <button class="lab-chip lab-style-chip" type="button" data-shot-style="HOOK_FLICK">C 끝꺾기</button>
+            <button class="lab-chip lab-style-chip active" type="button" data-shot-style="IMPACT_STRIKE">D 임팩트</button>
+          </div>
+        </div>
+        <div class="lab-panel-row lab-setup-row">
+          <div class="lab-chip-group" role="group" aria-label="Position">
+            <button class="lab-chip" type="button" data-lab-pos="-4.8">좌</button>
+            <button class="lab-chip active" type="button" data-lab-pos="0">중</button>
+            <button class="lab-chip" type="button" data-lab-pos="4.8">우</button>
+          </div>
+          <div class="lab-chip-group" role="group" aria-label="Distance">
+            <button class="lab-chip" type="button" data-lab-dist="14">14m</button>
+            <button class="lab-chip active" type="button" data-lab-dist="20">20m</button>
+            <button class="lab-chip" type="button" data-lab-dist="26">26m</button>
+          </div>
+          <button id="btn-lab-vec" class="lab-chip lab-vec-chip" type="button">화살표</button>
+        </div>
+        <div class="lab-panel-row lab-setup-row">
+          <div class="lab-chip-group" role="group" aria-label="Defender">
+            <button class="lab-chip active" type="button" data-lab-def="SWAY">이동</button>
+            <button class="lab-chip" type="button" data-lab-def="STATIC">고정</button>
+            <button class="lab-chip" type="button" data-lab-def="GK_RUSH">각좁히기</button>
+            <button class="lab-chip" type="button" data-lab-def="FREE_KICK">⚽ 프리킥</button>
+            <button class="lab-chip" type="button" data-lab-def="NONE">없음</button>
+          </div>
+        </div>
+        <div id="shot-style-hint" class="shot-style-hint">출발 전 꾹 → 공 위로 스와이프 · 옆면=감기 · 아랫면=칩</div>
+      </section>
     </header>
 
     <!-- Free Kick Guide Reopen Button -->
     <button id="btn-fk-guide" class="fk-guide-btn hidden" type="button" aria-label="프리킥 타점 가이드">? 타점 가이드</button>
 
-    <!-- TrackMan Mini Impact Analyzer Card -->
+    <!-- TrackMan Mini Impact Analyzer + Shot Form Coach Card -->
     <aside id="impact-card" class="impact-card hidden" aria-live="polite" aria-label="TrackMan Impact Analyzer">
       <div class="impact-card-head">
         <span id="impact-grade" class="impact-grade pure">PURE 95%</span>
+        <span id="impact-coach-tag" class="impact-coach-tag hidden"></span>
       </div>
       <canvas id="impact-analyzer-canvas" width="116" height="116"></canvas>
       <div class="impact-stats-grid">
@@ -115,6 +151,31 @@
           <span class="imp-label">HOLD/DWL</span>
           <span class="imp-val"><strong id="imp-timing">0.3s/18ms</strong></span>
         </div>
+      </div>
+      <div id="impact-coach-body" class="impact-coach-body hidden">
+        <div class="coach-axes">
+          <div class="coach-axis-row">
+            <span>타점</span>
+            <div class="coach-axis-track"><div id="coach-bar-contact" class="coach-axis-fill"></div></div>
+            <span id="coach-val-contact" class="coach-axis-val">0</span>
+          </div>
+          <div class="coach-axis-row">
+            <span>스윙</span>
+            <div class="coach-axis-track"><div id="coach-bar-swing" class="coach-axis-fill"></div></div>
+            <span id="coach-val-swing" class="coach-axis-val">0</span>
+          </div>
+          <div class="coach-axis-row">
+            <span>팔로스루</span>
+            <div class="coach-axis-track"><div id="coach-bar-follow" class="coach-axis-fill"></div></div>
+            <span id="coach-val-follow" class="coach-axis-val">0</span>
+          </div>
+          <div class="coach-axis-row">
+            <span>백스윙</span>
+            <div class="coach-axis-track"><div id="coach-bar-timing" class="coach-axis-fill"></div></div>
+            <span id="coach-val-timing" class="coach-axis-val">0</span>
+          </div>
+        </div>
+        <div id="coach-tip" class="impact-coach-tip"></div>
       </div>
     </aside>
 
@@ -185,43 +246,10 @@
       </div>
     </div>
 
-    <!-- Bottom Subtle Gesture Strip -->
+    <!-- Bottom Subtle Gesture Strip (kept hidden in-game per Tab 2 Option 3) -->
     <div id="gesture-strip" class="gesture-strip hidden" aria-hidden="true">
       탭 잔발 · ←→ 볼터치 · ⇄ 팬텀 · 공 위로 슛
     </div>
-
-    <!-- Compact Shot Lab Bottom Panel -->
-    <section id="shot-lab-panel" class="shot-lab-panel hidden" aria-label="Shot Lab Controls">
-      <div class="lab-panel-row lab-style-row">
-        <div class="lab-segmented" role="group" aria-label="Swipe Shot Style">
-          <button class="lab-chip lab-style-chip" type="button" data-shot-style="ANGLE_CURL">A 방향</button>
-          <button class="lab-chip lab-style-chip" type="button" data-shot-style="ARC_DRAW">B 궤적</button>
-          <button class="lab-chip lab-style-chip" type="button" data-shot-style="HOOK_FLICK">C 끝꺾기</button>
-          <button class="lab-chip lab-style-chip active" type="button" data-shot-style="IMPACT_STRIKE">D 임팩트</button>
-        </div>
-      </div>
-      <div id="shot-style-hint" class="shot-style-hint">출발 전 꾹(백스윙) → 공을 통과해 위로 스와이프! (옆면=감기 · 아랫면=칩)</div>
-      <div class="lab-panel-row lab-setup-row">
-        <div class="lab-chip-group" role="group" aria-label="Position">
-          <button class="lab-chip" type="button" data-lab-pos="-4.8">좌</button>
-          <button class="lab-chip active" type="button" data-lab-pos="0">중</button>
-          <button class="lab-chip" type="button" data-lab-pos="4.8">우</button>
-        </div>
-        <div class="lab-chip-group" role="group" aria-label="Distance">
-          <button class="lab-chip" type="button" data-lab-dist="14">14m</button>
-          <button class="lab-chip active" type="button" data-lab-dist="20">20m</button>
-          <button class="lab-chip" type="button" data-lab-dist="26">26m</button>
-        </div>
-        <div class="lab-chip-group" role="group" aria-label="Defender">
-          <button class="lab-chip active" type="button" data-lab-def="SWAY">이동</button>
-          <button class="lab-chip" type="button" data-lab-def="STATIC">고정</button>
-          <button class="lab-chip" type="button" data-lab-def="GK_RUSH">각좁히기</button>
-          <button class="lab-chip" type="button" data-lab-def="FREE_KICK">⚽ 프리킥</button>
-          <button class="lab-chip" type="button" data-lab-def="NONE">없음</button>
-        </div>
-        <button id="btn-lab-vec" class="lab-chip lab-vec-chip" type="button">화살표</button>
-      </div>
-    </section>
 
     <!-- Title Overlay -->
     <section id="overlay-title" class="overlay-backdrop title-overlay">

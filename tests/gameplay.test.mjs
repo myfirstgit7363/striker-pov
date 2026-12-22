@@ -8,6 +8,7 @@ import {
   LeaderboardStore,
   ScoreComboManager,
 } from '../src/gameplay/ScoreComboManager.js';
+import { evaluateShotForm } from '../src/gameplay/ShotCoach.js';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -1356,5 +1357,137 @@ test('ScoreComboManager prevents repeated Golden Wave heart-heal on retries, ful
   assert.equal(w3Golden.hearts, 2);
   assert.equal(w3Golden.wave, 4);
 });
+
+test('evaluateShotForm grades PURE curved goal, WHIFF, overcharge, midDwell, short follow-through, and center save', () => {
+  // 1. PURE curved goal -> S / S+ with high axes and praise tip
+  const pureGoal = evaluateShotForm(
+    {
+      contactGrade: 'PURE',
+      curve: -0.65,
+      aimOffset: 0.45,
+      impact: {
+        u: 0.35,
+        v: -0.05,
+        quality: 96,
+        holdMs: 420,
+        midDwellMs: 18,
+        followThrough: 0.92,
+        loftDeg: 13,
+        spinRpm: -780,
+        speedKmh: 108,
+        overcharged: false,
+      },
+    },
+    { type: 'goal', topCorner: true }
+  );
+  assert.ok(pureGoal.letter === 'S' || pureGoal.letter === 'S+', `expected S/S+, got ${pureGoal.letter} (${pureGoal.score})`);
+  assert.equal(pureGoal.tier, 's');
+  assert.equal(pureGoal.axes.length, 4);
+  assert.ok(pureGoal.axes.every((a) => a.value >= 88));
+  assert.match(pureGoal.tip, /감아차기/);
+
+  // 2. WHIFF -> D / 0
+  const whiff = evaluateShotForm(
+    { contactGrade: 'WHIFF', impact: { quality: 0, holdMs: 100, midDwellMs: 0, followThrough: 0 } },
+    { type: 'whiff' }
+  );
+  assert.equal(whiff.letter, 'D');
+  assert.equal(whiff.score, 0);
+  assert.equal(whiff.tier, 'c');
+  assert.match(whiff.tip, /공 아래/);
+
+  // 3. Overcharged backswing (>780ms)
+  const overcharged = evaluateShotForm(
+    {
+      contactGrade: 'CLEAN',
+      impact: {
+        u: 0.2,
+        v: 0,
+        quality: 72,
+        holdMs: 920,
+        midDwellMs: 25,
+        followThrough: 0.78,
+        loftDeg: 22,
+        spinRpm: -200,
+        speedKmh: 92,
+        overcharged: true,
+      },
+    },
+    { type: 'wide' }
+  );
+  const timingAxis = overcharged.axes.find((a) => a.key === 'timing');
+  assert.ok(timingAxis.value <= 46, `expected low timing score on overcharge, got ${timingAxis.value}`);
+  assert.match(overcharged.tip, /백스윙/);
+
+  // 4. Mid-stroke dwell (>125ms)
+  const dwell = evaluateShotForm(
+    {
+      contactGrade: 'MISHIT',
+      impact: {
+        u: 0.3,
+        v: 0.1,
+        quality: 52,
+        holdMs: 300,
+        midDwellMs: 185,
+        followThrough: 0.7,
+        loftDeg: 9,
+        spinRpm: -150,
+        speedKmh: 76,
+        overcharged: false,
+      },
+    },
+    { type: 'saved' }
+  );
+  const swingAxis = dwell.axes.find((a) => a.key === 'swing');
+  assert.ok(swingAxis.value < 60, `expected penalized swing score, got ${swingAxis.value}`);
+  assert.match(dwell.tip, /멈췄/);
+
+  // 5. Short follow-through (<0.55)
+  const shortFollow = evaluateShotForm(
+    {
+      contactGrade: 'CLEAN',
+      impact: {
+        u: 0.1,
+        v: 0,
+        quality: 76,
+        holdMs: 350,
+        midDwellMs: 20,
+        followThrough: 0.4,
+        loftDeg: 10,
+        spinRpm: 0,
+        speedKmh: 84,
+        overcharged: false,
+      },
+    },
+    { type: 'saved' }
+  );
+  const followAxis = shortFollow.axes.find((a) => a.key === 'follow');
+  assert.ok(followAxis.value < 55, `expected low follow-through, got ${followAxis.value}`);
+  assert.match(shortFollow.tip, /팔로스루/);
+
+  // 6. Straight center saved shot -> corner/curve coaching tip
+  const centerSave = evaluateShotForm(
+    {
+      contactGrade: 'CLEAN',
+      curve: 0,
+      aimOffset: 0.05,
+      impact: {
+        u: 0.04,
+        v: 0,
+        quality: 84,
+        holdMs: 320,
+        midDwellMs: 20,
+        followThrough: 0.85,
+        loftDeg: 11,
+        spinRpm: 40,
+        speedKmh: 94,
+        overcharged: false,
+      },
+    },
+    { type: 'saved' }
+  );
+  assert.match(centerSave.tip, /코너/);
+});
+
 
 
