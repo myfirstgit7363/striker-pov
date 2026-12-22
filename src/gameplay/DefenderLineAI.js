@@ -68,6 +68,7 @@ export class DefenderLineAI {
       jumping: false,
       jumpTimer: 0,
       wallRole: null,
+      phantomUsed: false,
     };
   }
 
@@ -163,8 +164,8 @@ export class DefenderLineAI {
       reacting: false,
       rushActive: false,
       angleClosing: false,
-      blockWidth: 1.24,
-      diveSpeed: 4.4,
+      blockWidth: 1.18,
+      diveSpeed: 3.75,
       startDiveX: 0,
       targetDiveX: 0,
       beaten: false,
@@ -240,8 +241,8 @@ export class DefenderLineAI {
       reacting: false,
       rushActive: false,
       angleClosing: isGkRush,
-      blockWidth: isGkRush ? 1.68 : 1.24,
-      diveSpeed: 4.5,
+      blockWidth: isGkRush ? 1.58 : 1.18,
+      diveSpeed: 3.85,
       startDiveX: gkX,
       targetDiveX: gkX,
       beaten: false,
@@ -320,8 +321,8 @@ export class DefenderLineAI {
       reacting: false,
       rushActive: false,
       angleClosing: false,
-      blockWidth: 1.24,
-      diveSpeed: 4.5,
+      blockWidth: 1.18,
+      diveSpeed: 3.85,
       startDiveX: gkX,
       targetDiveX: gkX,
       beaten: false,
@@ -338,23 +339,29 @@ export class DefenderLineAI {
 
   applyPhantomStun(strikerX, strikerZ, dir = 1) {
     const candidates = this.defenders.filter((d) => {
-      if (d.beaten || d.z >= strikerZ) return false;
+      if (
+        d.role !== 'BLOCKER' ||
+        d.beaten ||
+        d.sliding ||
+        d.phantomUsed ||
+        d.stunTimer > 0 ||
+        d.z >= strikerZ
+      ) {
+        return false;
+      }
       const dist = Math.hypot(d.x - strikerX, d.z - strikerZ);
-      return dist <= 8.5;
+      return dist <= 7.5;
     });
 
     if (candidates.length === 0) return [];
 
-    const blockers = candidates.filter((d) => d.role === 'BLOCKER');
-    const pool = blockers.length > 0 ? blockers : candidates;
-
-    let closest = pool[0];
+    let closest = candidates[0];
     let bestDist = Math.hypot(closest.x - strikerX, closest.z - strikerZ);
-    for (let i = 1; i < pool.length; i += 1) {
-      const dist = Math.hypot(pool[i].x - strikerX, pool[i].z - strikerZ);
+    for (let i = 1; i < candidates.length; i += 1) {
+      const dist = Math.hypot(candidates[i].x - strikerX, candidates[i].z - strikerZ);
       if (dist < bestDist) {
         bestDist = dist;
-        closest = pool[i];
+        closest = candidates[i];
       }
     }
 
@@ -366,6 +373,9 @@ export class DefenderLineAI {
     closest.warning = false;
     closest.sliding = false;
     closest.slideTimer = 0;
+    if (!this.isShotLab) {
+      closest.phantomUsed = true;
+    }
 
     return [closest.id];
   }
@@ -384,7 +394,7 @@ export class DefenderLineAI {
     const speedXZ = Math.hypot(vx, vz);
     const perpRightX = speedXZ > 1e-6 ? -vz / speedXZ : 1;
     const a = safeCurve * 18.0;
-    const predictedX = shotOriginX + vx * t + 0.5 * a * 0.56 * perpRightX * t * t;
+    const predictedX = shotOriginX + vx * t + 0.5 * a * 0.52 * perpRightX * t * t;
     const curveHesitation = Math.abs(safeCurve) >= 0.35 ? 0.04 : 0;
 
     if (this.isFreeKick) {
@@ -394,15 +404,15 @@ export class DefenderLineAI {
           d.jumpTimer = 0.55;
         }
       }
-      this.gk.reactionTimer = 0.23 + curveHesitation;
-      this.gk.diveSpeed = 4.5;
+      this.gk.reactionTimer = 0.25 + curveHesitation;
+      this.gk.diveSpeed = 3.85;
     } else {
       this.gk.reactionTimer = this.isShotLab
-        ? 0.21 + curveHesitation
-        : Math.max(0.15, 0.22 - (this.wave - 1) * 0.014) + curveHesitation;
+        ? 0.23 + curveHesitation
+        : Math.max(0.165, 0.24 - (this.wave - 1) * 0.014) + curveHesitation;
       this.gk.diveSpeed = this.isShotLab
-        ? 4.5
-        : Math.min(6.2, 4.4 + (this.wave - 1) * 0.34);
+        ? 3.85
+        : Math.min(5.3, 3.75 + (this.wave - 1) * 0.30);
     }
     this.gk.startDiveX = this.gk.x;
     this.gk.targetDiveX = clamp(predictedX, -3.25, 3.25);
@@ -420,15 +430,15 @@ export class DefenderLineAI {
     const maxX = this.pitch.halfWidth - 0.8;
     const minZ = this.pitch.goalZ + 2.5;
     const maxZ = this.pitch.startZ + 4;
+    const notFatigued = !strikerState.dribbleFatigued;
+    const skillAge = strikerState.elapsed - strikerState.lastSkillTime;
     const marseilleEarly =
-      strikerState.skill === 'MARSEILLE' &&
-      strikerState.elapsed - strikerState.lastSkillTime <= 0.25;
+      notFatigued && strikerState.skill === 'MARSEILLE' && skillAge <= 0.18;
     const marseilleSpinGrace =
-      strikerState.skill === 'MARSEILLE' &&
-      strikerState.elapsed - strikerState.lastSkillTime <= 0.22;
+      notFatigued && strikerState.skill === 'MARSEILLE' && skillAge <= 0.15;
     const isChargingRisk = Boolean(strikerState.isCharging) && !this.isShotLab && !this.isFreeKick;
     const approachMult = isChargingRisk ? 1.25 : 1.0;
-    const tackleReach = isChargingRisk ? 1.42 : 1.05;
+    const tackleReach = isChargingRisk ? 1.42 : 1.18;
     const bx =
       ballTransform?.x ??
       ballTransform?.pos?.x ??
@@ -504,12 +514,12 @@ export class DefenderLineAI {
         const dist = Math.hypot(dx, dz);
 
         if (d.role === 'PRESSER') {
-          d.active = dz < 15 && dz > -1.0;
+          d.active = dz < 16 && dz > -1.0;
           if (d.sliding) {
             d.slideTimer = Math.max(0, d.slideTimer - dt);
             d.vx = d.slideVx;
             d.vz = d.slideVz;
-            const damp = Math.exp(-1.6 * dt);
+            const damp = Math.exp(-1.35 * dt);
             d.slideVx *= damp;
             d.slideVz *= damp;
             d.facing = Math.atan2(d.slideVx, d.slideVz);
@@ -520,26 +530,28 @@ export class DefenderLineAI {
             }
           } else {
             d.warning = d.active && dist < 6.5;
-            // Require dz > 1.8 so mid-range lunges commit to slides while 1.05..1.42m standing/charging tackle reach remains intact.
-            if (d.active && !d.slideUsed && dist < 6.4 && dz > 1.8) {
-              const tx = bx - d.x;
+            // Require dz > 1.8 so mid-range lunges commit to slides while standing/charging tackle reach remains intact.
+            if (d.active && !d.slideUsed && dist < 5.6 && dz > 1.8) {
+              const leadX = bx + clamp(strikerState.vx || 0, -5.0, 5.0) * 0.14;
+              const tx = leadX - d.x;
               const tz = bz - d.z;
               const len = Math.hypot(tx, tz);
               const dirX = len > 1e-4 ? tx / len : 0;
               const dirZ = len > 1e-4 ? tz / len : 1;
+              const slideSpd = 10.6 + Math.min(2.0, (this.wave - 1) * 0.35);
               d.sliding = true;
               d.slideUsed = true;
-              d.slideTimer = 0.48;
-              d.slideVx = dirX * 9.2;
-              d.slideVz = dirZ * 9.2;
+              d.slideTimer = 0.52;
+              d.slideVx = dirX * slideSpd;
+              d.slideVz = dirZ * slideSpd;
               d.vx = d.slideVx;
               d.vz = d.slideVz;
               d.facing = Math.atan2(d.slideVx, d.slideVz);
               d.warning = true;
             } else if (d.active) {
-              const chargeSpeed = 4.0 + this.wave * 0.25;
-              d.vx = clamp(dx * 3.5, -2.8, 2.8);
-              d.vz = dz > 0 ? Math.min(chargeSpeed, Math.max(1.5, dz * 2.5)) : 0;
+              const chargeSpeed = 5.0 + this.wave * 0.35;
+              d.vx = clamp(dx * 4.8, -4.2, 4.2);
+              d.vz = dz > 0 ? Math.min(chargeSpeed, Math.max(2.0, dz * 2.5)) : 0;
               d.facing = Math.atan2(dx, dz);
               d.runCycle += Math.hypot(d.vx, d.vz) * dt * 0.95;
             } else {
@@ -548,11 +560,19 @@ export class DefenderLineAI {
             }
           }
         } else if (d.role === 'MARKER') {
-          d.active = dz < 16 && dz > -1.0;
-          d.warning = dist < 5.0;
+          d.active = dz < 17 && dz > -1.0;
+          d.warning = dist < 5.5;
           if (d.active) {
-            d.vx = clamp(dx * 6.0, -5.4, 5.4);
-            d.vz = dist < 14 && dz > 0 ? 2.4 + this.wave * 0.18 : 0;
+            const maxMarkerLat = 7.2 + Math.min(1.4, (this.wave - 1) * 0.25);
+            d.vx = clamp(dx * 7.8, -maxMarkerLat, maxMarkerLat);
+            d.vz =
+              dz > 0
+                ? dist < 5.5
+                  ? 4.6 + this.wave * 0.35
+                  : dist < 15
+                    ? 3.2 + this.wave * 0.25
+                    : 0
+                : 0;
             d.facing = Math.atan2(dx, dz);
             d.runCycle += Math.hypot(d.vx, d.vz) * dt * 0.95;
           } else {
@@ -564,13 +584,15 @@ export class DefenderLineAI {
           d.warning = dist < 5.5;
           const isWall = d.wallOffsetX !== null;
           const targetX = isWall
-            ? clamp(strikerState.x * 0.35 + d.wallOffsetX, -7.5, 7.5)
-            : strikerState.x * 0.72;
-          const maxLat = isWall ? 3.2 : 4.2;
-          d.vx = clamp((targetX - d.x) * 4.5, -maxLat, maxLat);
+            ? clamp(strikerState.x * 0.42 + d.wallOffsetX, -7.5, 7.5)
+            : strikerState.x * (dz < 11 ? 0.90 : 0.78);
+          const maxLat = isWall ? 3.8 : 5.8;
+          d.vx = clamp((targetX - d.x) * 6.2, -maxLat, maxLat);
 
-          if (!isWall && d.z > -18 && dz < 18) {
-            d.vz = -Math.min(2.3, (d.z + 18) * 1.4);
+          if (!isWall && dz < 5.5 && dz > 0) {
+            d.vz = 2.6 + this.wave * 0.22;
+          } else if (!isWall && d.z > -18 && dz < 18) {
+            d.vz = -Math.min(2.0, (d.z + 18) * 1.2);
           } else {
             d.vz = 0;
           }
@@ -615,7 +637,7 @@ export class DefenderLineAI {
           const distToStriker = Math.hypot(strikerState.x - d.x, strikerState.z - d.z);
 
           if (d.sliding) {
-            if (!marseilleSpinGrace && (distToBall < 1.05 || distToStriker < 0.88)) {
+            if (!marseilleSpinGrace && (distToBall < 1.15 || distToStriker < 0.96)) {
               events.push({
                 type: 'tackled',
                 reason: 'slide_tackle',
@@ -623,7 +645,7 @@ export class DefenderLineAI {
               });
             }
           } else if (strikerState.ballExposed && d.active) {
-            if (distToBall < 1.22) {
+            if (distToBall < 1.28 || distToStriker < 1.12) {
               events.push({
                 type: 'tackled',
                 reason: 'heavy_touch',
@@ -631,13 +653,22 @@ export class DefenderLineAI {
               });
             }
           } else {
+            const cutCounter =
+              strikerState.skill === 'CUT' &&
+              !strikerState.isHeavyTouch &&
+              skillAge <= 0.17;
+            const tapCounter =
+              strikerState.skill === 'TAP_TOUCH' &&
+              strikerState.skillDir !== 0 &&
+              skillAge <= 0.14;
+            const marseilleCounter =
+              strikerState.skill === 'MARSEILLE' &&
+              skillAge <= 0.28;
             const countered =
-              (d.role === 'PRESSER' &&
-                (strikerState.skill === 'CUT' ||
-                  strikerState.skill === 'TAP_TOUCH' ||
-                  strikerState.skill === 'MARSEILLE')) ||
-              (d.role === 'MARKER' && strikerState.skill === 'MARSEILLE') ||
-              (d.role === 'BLOCKER' && marseilleEarly);
+              notFatigued &&
+              ((d.role === 'PRESSER' && (cutCounter || tapCounter || marseilleCounter)) ||
+                (d.role === 'MARKER' && marseilleCounter) ||
+                (d.role === 'BLOCKER' && marseilleEarly));
 
             if (!countered && distToStriker < tackleReach) {
               events.push({
@@ -703,7 +734,7 @@ export class DefenderLineAI {
           gk.vz = 0;
         }
         gk.angleClosing = true;
-        gk.blockWidth = 1.68;
+        gk.blockWidth = 1.58;
         gk.rushActive = false;
       } else if (
         !this.isShotLab &&
@@ -713,7 +744,7 @@ export class DefenderLineAI {
       ) {
         gk.angleClosing = true;
         gk.rushActive = true;
-        gk.blockWidth = 1.68;
+        gk.blockWidth = 1.58;
         const goalDistZ = strikerState.z - this.pitch.goalZ;
         if (goalDistZ < 6.5) {
           const dist = Math.hypot(dxToStriker, dzToStriker);
@@ -754,7 +785,7 @@ export class DefenderLineAI {
         }
       } else if (!this.isShotLab && !strikerState.hasShot && strikerState.z - this.pitch.goalZ < 8.5) {
         gk.angleClosing = false;
-        gk.blockWidth = 1.24;
+        gk.blockWidth = 1.18;
         gk.rushActive = true;
         const dist = Math.hypot(dxToStriker, dzToStriker);
         if (dist > 0.01) {
@@ -773,7 +804,7 @@ export class DefenderLineAI {
         }
       } else {
         gk.angleClosing = false;
-        gk.blockWidth = 1.24;
+        gk.blockWidth = 1.18;
         gk.rushActive = false;
         const targetX = clamp(strikerState.x * 0.45, -2.6, 2.6);
         const stepX = clamp((targetX - gk.x) * 5.0, -4.5, 4.5);
@@ -835,7 +866,7 @@ export class DefenderLineAI {
       reacting: Boolean(gk.reacting),
       rushActive: gk.rushActive,
       angleClosing: Boolean(gk.angleClosing),
-      blockWidth: gk.blockWidth ?? 1.24,
+      blockWidth: gk.blockWidth ?? 1.18,
       beaten: false,
       stunTimer: 0,
       runCycle: gk.runCycle,
