@@ -159,11 +159,20 @@ export class ScoreComboManager {
     this.skillsLanded = 0;
     this.passedRecordMidRun = false;
     this.lastMissReason = null;
+    this.lastHealedWave = -99;
+    this.goldenFailedWave = null;
 
     const existing = this.leaderboard.getEntries();
     this._initialRecordScore = existing.length > 0 ? existing[0].score : 0;
 
     return this.getSnapshot();
+  }
+
+  isGoldenHealEligible(waveNum = this.wave) {
+    if (this.hearts >= this.maxHearts) return false;
+    if (this.goldenFailedWave === waveNum) return false;
+    if (this.lastHealedWave >= waveNum - 1) return false;
+    return true;
   }
 
   startNextWave() {
@@ -282,9 +291,10 @@ export class ScoreComboManager {
     this.longestGoal = Math.max(this.longestGoal, Math.round(safeDist * 10) / 10);
 
     let healedHeart = false;
-    if (isSpecialWave === 'GOLDEN' && this.hearts < this.maxHearts) {
+    if (isSpecialWave === 'GOLDEN' && this.isGoldenHealEligible(this.wave)) {
       this.hearts += 1;
       healedHeart = true;
+      this.lastHealedWave = this.wave;
     }
 
     this.wave += 1;
@@ -351,6 +361,7 @@ export class ScoreComboManager {
     if (this.hearts < this.maxHearts) {
       this.hearts += 1;
       healedHeart = true;
+      this.lastHealedWave = this.wave;
     }
 
     const beatRecordNow = this._checkBeatRecordNow();
@@ -365,6 +376,7 @@ export class ScoreComboManager {
 
   recordMiss(reason = 'MISS') {
     this.hearts = Math.max(0, this.hearts - 1);
+    this.goldenFailedWave = this.wave;
     this.comboCount = 0;
     this.comboMultiplier = 1.0;
     this.inZone = false;
@@ -418,6 +430,7 @@ export class ScoreComboManager {
       goalsScored: this.goalsScored,
       skillsLanded: this.skillsLanded,
       passedRecordMidRun: this.passedRecordMidRun,
+      goldenHealEligible: this.isGoldenHealEligible(this.wave),
       targetToBeat: this.leaderboard.getTargetToBeat(this.score),
     };
   }
