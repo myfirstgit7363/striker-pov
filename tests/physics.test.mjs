@@ -509,7 +509,7 @@ test('end-to-end GK duel balances saves on center/mishit shots vs goals on corne
       }
       const gk = ai.getGoalkeeper();
       const gkDiving = Boolean(gk.reacting) && (gk.diveProgress ?? 0) >= 0.25;
-      pw.syncGoalkeeperBody(gk.x, gkDiving ? 0.72 : 0.88, gk.z, gk.blockWidth ?? 1.12, gkDiving ? 1.38 : 1.75);
+      pw.syncGoalkeeperBody(gk.x, gkDiving ? 0.78 : 0.91, gk.z, gk.blockWidth ?? 1.24, gkDiving ? 1.50 : 1.82);
 
       const events = pw.step(1 / 60);
       const terminal = events.find((e) => e.type === 'goal' || e.type === 'saved' || e.type === 'blocked' || e.type === 'wide' || e.type === 'post_miss');
@@ -540,6 +540,10 @@ test('end-to-end GK duel balances saves on center/mishit shots vs goals on corne
   // 5. Weak mishit from 20m -> SAVED
   const weakRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0.35, curve: 0, speed: 17 });
   assert.equal(weakRes?.type, 'saved', `expected weak mishit saved, got ${JSON.stringify(weakRes)}`);
+
+  // 6. Moderate half-aimed shot from 20m -> SAVED by Goldilocks GK
+  const moderateRes = simulateDuel({ mode: 'LAB', strikerX: 0, distance: 20, aimOffset: 0.42, curve: 0, speed: 25 });
+  assert.equal(moderateRes?.type, 'saved', `expected moderate half-aimed shot saved, got ${JSON.stringify(moderateRes)}`);
 });
 
 

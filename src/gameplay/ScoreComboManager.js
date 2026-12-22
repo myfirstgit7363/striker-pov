@@ -1,5 +1,6 @@
 export const SCORE_TABLE = {
   CUT: 120,
+  TAP_TOUCH: 100,
   MARSEILLE: 220,
   PHANTOM: 280,
   PERFECT_TIMING: 150,

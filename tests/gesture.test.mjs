@@ -695,3 +695,85 @@ test('swipe starting just below the ball through center keeps v near 0, loft < 6
   assert.equal(res.contactGrade, 'PURE');
 });
 
+test('Method A keeps shallow ball-crossing swipes as CUT and rejects short upward flicks ending below ball top', () => {
+  const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, holdMs: 0 };
+
+  const shallow1 = makeTimedLine(BALL.cx - 80, BALL.cy + 15, BALL.cx + 80, BALL.cy - 15, 10, 16); // dx=+160, dy=-30
+  assert.equal(classifyStroke(shallow1, null, 1000, opts)?.type, 'CUT');
+
+  const shallow2 = makeTimedLine(BALL.cx - 75, BALL.cy + 30, BALL.cx + 75, BALL.cy - 30, 10, 16); // dx=+150, dy=-60
+  assert.equal(classifyStroke(shallow2, null, 1000, opts)?.type, 'CUT');
+
+  // Short upward swipe ending below cy - 0.30 * r must not fire SHOOT
+  const lowStop = makeTimedLine(BALL.cx, BALL.cy + 80, BALL.cx, BALL.cy + 10, 8, 16);
+  assert.notEqual(classifyStroke(lowStop, null, 1000, opts)?.type, 'SHOOT');
+});
+
+test('TAP_TOUCH classifies left/center/right taps when allowTap is true and ignores long holds', () => {
+  const opts = { shotStyle: 'IMPACT_STRIKE', ballBounds: BALL, allowTap: true };
+
+  const left = classifyStroke([{ x: 60, y: 560, t: 100 }, { x: 64, y: 562, t: 170 }], null, 170, opts);
+  assert.equal(left?.type, 'TAP_TOUCH');
+  assert.equal(left?.direction, -1);
+
+  const center = classifyStroke([{ x: 195, y: 560, t: 100 }], null, 100, { ...opts, holdMs: 60 });
+  assert.equal(center?.type, 'TAP_TOUCH');
+  assert.equal(center?.direction, 0);
+
+  const right = classifyStroke([{ x: 330, y: 560, t: 100 }, { x: 332, y: 558, t: 165 }], null, 165, opts);
+  assert.equal(right?.type, 'TAP_TOUCH');
+  assert.equal(right?.direction, 1);
+
+  const longHold = classifyStroke([{ x: 60, y: 560, t: 0 }, { x: 62, y: 560, t: 240 }], null, 240, opts);
+  assert.equal(longHold, null);
+});
+
+test('GestureRecognizer emits TAP_TOUCH rapidSwitch, stores ripples, and renders ripples/live preview cleanly', () => {
+  const received = [];
+  const gr = new GestureRecognizer(null, (g) => received.push(g), { shotStyle: 'IMPACT_STRIKE' });
+  gr.setBallScreenBounds(BALL);
+  let fakeNow = 1000;
+  gr._nowMs = () => fakeNow;
+
+  // Tap left
+  gr._handlePointerDown({ pointerId: 1, clientX: 70, clientY: 560 });
+  fakeNow = 1060;
+  gr._handlePointerUp({ pointerId: 1, clientX: 72, clientY: 560 });
+
+  // Rapid opposite tap right within 380ms
+  fakeNow = 1280;
+  gr._handlePointerDown({ pointerId: 2, clientX: 320, clientY: 560 });
+  fakeNow = 1330;
+  gr._handlePointerUp({ pointerId: 2, clientX: 322, clientY: 560 });
+
+  assert.equal(received.length, 2);
+  assert.equal(received[0].type, 'TAP_TOUCH');
+  assert.equal(received[0].direction, -1);
+  assert.equal(received[1].type, 'TAP_TOUCH');
+  assert.equal(received[1].direction, 1);
+  assert.equal(received[1].rapidSwitch, true);
+  assert.equal(gr.ripples.length, 2);
+
+  // Stub 2D context smoke-test for ripple + active live drag preview rendering
+  const noop = () => {};
+  gr._ctx = {
+    clearRect: noop,
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    setLineDash: noop,
+    arc: noop,
+    stroke: noop,
+    fill: noop,
+    moveTo: noop,
+    lineTo: noop,
+    quadraticCurveTo: noop,
+  };
+  fakeNow = 1500;
+  gr._handlePointerDown({ pointerId: 3, clientX: BALL.cx, clientY: BALL.cy + 70 });
+  fakeNow = 1550;
+  gr._handlePointerMove({ pointerId: 3, clientX: BALL.cx + 80, clientY: BALL.cy + 55 });
+  gr.renderTrail(1 / 60);
+  gr.destroy();
+  assert.equal(gr.ripples.length, 0);
+});
