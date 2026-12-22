@@ -631,13 +631,18 @@ export function classifyStroke(points, lastCut = null, nowMs = 0, options = {}) 
     const sigLegs = extractHorizontalLegs(points).filter(
       (leg) => Math.abs(leg) >= ZIGZAG_LEG_MIN_PX
     );
+    let firstDir = null;
+    let reversals = 0;
     for (let i = 0; i < sigLegs.length - 1; i++) {
       if (sigLegs[i] * sigLegs[i + 1] < 0) {
-        return {
-          type: 'PHANTOM_DRIBBLE',
-          firstDir: sigLegs[i] >= 0 ? 1 : -1,
-        };
+        if (firstDir === null) firstDir = sigLegs[i] >= 0 ? 1 : -1;
+        reversals += 1;
       }
+    }
+    if (firstDir !== null) {
+      return reversals >= 3
+        ? { type: 'PHANTOM_DRIBBLE', firstDir, sloppy: true }
+        : { type: 'PHANTOM_DRIBBLE', firstDir };
     }
   }
 

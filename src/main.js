@@ -170,9 +170,9 @@ function syncPhysicsActors() {
   }
   const gk = defenderLineAI.getGoalkeeper();
   const gkDiving = Boolean(gk.reacting) && (gk.diveProgress ?? 0) >= 0.25;
-  const gkHeight = gkDiving ? 1.50 : 1.82;
-  const gkCenterY = gkDiving ? 0.78 : 0.91;
-  physics.syncGoalkeeperBody(gk.x, gkCenterY, gk.z, gk.blockWidth ?? 1.24, gkHeight);
+  const gkHeight = gkDiving ? 1.44 : 1.78;
+  const gkCenterY = gkDiving ? 0.75 : 0.89;
+  physics.syncGoalkeeperBody(gk.x, gkCenterY, gk.z, gk.blockWidth ?? 1.18, gkHeight);
 }
 
 function enrichBallTransform(bt) {
@@ -2015,7 +2015,9 @@ function handleGesture(g) {
     sound.playBallTap(res.direction === 0);
     sound.haptic(10);
     rig.triggerFovPunch(res.direction === 0 ? 4.2 : 2.0);
-    if (res.direction === 0) {
+    if (res.spamPenalty) {
+      showSkillToast('연타 주의! 볼 흔들림', 'amber', 0.75);
+    } else if (res.direction === 0) {
       showSkillToast(res.rapidForward ? 'BURST! 볼 주의' : 'PUSH!', 'cyan', 0.45);
     } else {
       showSkillToast(res.rapidSwitch ? 'TOK-TOK!' : 'TOK!', 'emerald', 0.45);
@@ -2024,7 +2026,9 @@ function handleGesture(g) {
     sound.playWhoosh('CUT');
     sound.haptic(16);
     rig.triggerFovPunch(3.5);
-    if (res.isHeavyTouch) {
+    if (res.spamPenalty) {
+      showSkillToast('연속 컷 과다! 볼 주의', 'amber', 0.85);
+    } else if (res.isHeavyTouch) {
       showSkillToast('HEAVY TOUCH! 볼터치가 길었어요!', 'amber', 0.9);
     } else {
       showSkillToast('TOUCH!', 'emerald', 0.65);
@@ -2033,16 +2037,36 @@ function handleGesture(g) {
     sound.playWhoosh('MARSEILLE');
     sound.haptic([18, 22, 20]);
     rig.triggerFovPunch(6.5);
-    showSkillToast('MARSEILLE 360°!', 'gold', 0.85);
+    if (res.onCooldown) {
+      showSkillToast('턴 쿨타임! 볼 주의', 'amber', 0.75);
+    } else {
+      showSkillToast('MARSEILLE 360°!', 'gold', 0.85);
+    }
   } else if (g.type === 'PHANTOM_DRIBBLE') {
     sound.playWhoosh('PHANTOM');
     sound.haptic([16, 18, 16]);
     rig.triggerFovPunch(7.5);
-    if (res.stunnedIds && res.stunnedIds.length > 0) {
+    if (res.sloppy) {
+      showSkillToast('흔들기 과다! 볼 주의', 'amber', 0.85);
+    } else if (res.onCooldown) {
+      showSkillToast('팬텀 쿨타임! 볼 주의', 'amber', 0.75);
+    } else if (res.stunnedIds && res.stunnedIds.length > 0) {
       rig.addShake(0.2);
       showSkillToast('ANKLE BREAKER!', 'magenta', 0.95);
     } else {
-      showSkillToast('PHANTOM!', 'magenta', 0.78);
+      const strikerPos = striker.getState();
+      const nonBlockerAhead = defenderLineAI.getDefenders().some(
+        (d) =>
+          !d.beaten &&
+          (d.role === 'PRESSER' || d.role === 'MARKER') &&
+          d.z < strikerPos.z &&
+          Math.hypot(d.x - strikerPos.x, d.z - strikerPos.z) <= 7.5
+      );
+      if (nonBlockerAhead) {
+        showSkillToast('READ! 수비수가 안 속아요!', 'amber', 0.8);
+      } else {
+        showSkillToast('PHANTOM!', 'magenta', 0.78);
+      }
     }
   } else if (g.type === 'SHOOT') {
     const tel = defenderLineAI.getLaneTelemetry(res.originPos.x, res.originPos.z);

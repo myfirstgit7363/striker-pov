@@ -38,8 +38,20 @@ export class AutoRunStriker {
     this.touchStrength = 0.65;
     this.isHeavyTouch = false;
     this.ballExposedTimer = 0;
+    this.ballExposedDuration = 0.24;
+    this.dribbleFatigueTimer = 0;
+    this.phantomCooldown = 0;
+    this.marseilleCooldown = 0;
+    this.recentCutTimes = [];
+    this.recentTapTimes = [];
     this.burstTimer = 0;
     this.lastForwardTapTime = -99;
+  }
+
+  _exposeBall(duration, fatigue = 0.65) {
+    this.ballExposedTimer = Math.max(this.ballExposedTimer, duration);
+    this.ballExposedDuration = Math.max(this.ballExposedDuration, this.ballExposedTimer);
+    this.dribbleFatigueTimer = Math.max(this.dribbleFatigueTimer, fatigue);
   }
 
   setupShotLabSpot({ x = 0, distance = 20, gkX = 0 } = {}) {
@@ -64,6 +76,12 @@ export class AutoRunStriker {
     this.touchStrength = 0.65;
     this.isHeavyTouch = false;
     this.ballExposedTimer = 0;
+    this.ballExposedDuration = 0.24;
+    this.dribbleFatigueTimer = 0;
+    this.phantomCooldown = 0;
+    this.marseilleCooldown = 0;
+    this.recentCutTimes = [];
+    this.recentTapTimes = [];
     this.burstTimer = 0;
     this.lastForwardTapTime = -99;
     const goalTargetX = clamp((Number.isFinite(gkX) ? gkX : 0) * 0.3, -1.8, 1.8);
@@ -88,6 +106,9 @@ export class AutoRunStriker {
 
     switch (gesture.type) {
       case 'TAP_TOUCH': {
+        this.recentTapTimes = this.recentTapTimes.filter((t) => this.elapsed - t <= 1.0);
+        this.recentTapTimes.push(this.elapsed);
+        const spamPenalty = !this.shotLabStationary && this.recentTapTimes.length >= 4;
         const dir = gesture.direction === 0 ? 0 : normalizeDir(gesture.direction);
         if (dir === 0) {
           const rapidForward =
@@ -101,36 +122,54 @@ export class AutoRunStriker {
           this.burstTimer = 0.24;
           this.touchStrength = 0.45;
           this.isHeavyTouch = false;
-          this.ballExposedTimer = rapidForward ? 0.24 : 0;
+          if (spamPenalty) {
+            this._exposeBall(0.36, 0.65);
+          } else {
+            this.ballExposedTimer = rapidForward ? 0.24 : 0;
+            this.ballExposedDuration = 0.24;
+          }
           this.lastSkillTime = this.elapsed;
           this.lastSkillType = 'TAP_TOUCH';
-          return {
+          const out = {
             accepted: true,
             skill: 'TAP_TOUCH',
             direction: 0,
             rapidForward,
             stunnedIds: [],
           };
+          if (spamPenalty) out.spamPenalty = true;
+          return out;
         }
-        this.targetX = clamp(this.x + dir * 1.15, -8.5, 8.5);
+        const latShift = spamPenalty ? 0.65 : 1.15;
+        this.targetX = clamp(this.x + dir * latShift, -8.5, 8.5);
         this.skill = 'TAP_TOUCH';
         this.skillDuration = 0.19;
         this.skillTimer = 0.19;
         this.skillDir = dir;
         this.touchStrength = 0.35;
         this.isHeavyTouch = false;
-        this.ballExposedTimer = 0;
+        if (spamPenalty) {
+          this._exposeBall(0.36, 0.65);
+        } else {
+          this.ballExposedTimer = 0;
+          this.ballExposedDuration = 0.24;
+        }
         this.lastSkillTime = this.elapsed;
         this.lastSkillType = 'TAP_TOUCH';
-        return {
+        const out = {
           accepted: true,
           skill: 'TAP_TOUCH',
           direction: dir,
           rapidSwitch: Boolean(gesture.rapidSwitch),
           stunnedIds: [],
         };
+        if (spamPenalty) out.spamPenalty = true;
+        return out;
       }
       case 'CUT': {
+        this.recentCutTimes = this.recentCutTimes.filter((t) => this.elapsed - t <= 1.2);
+        this.recentCutTimes.push(this.elapsed);
+        const spamPenalty = !this.shotLabStationary && this.recentCutTimes.length >= 3;
         const dir = normalizeDir(gesture.direction ?? 1);
         const touchStrength = clamp(
           Number.isFinite(gesture.touchStrength) ? gesture.touchStrength : 0.65,
@@ -138,7 +177,8 @@ export class AutoRunStriker {
           1.35
         );
         const isHeavy = Boolean(gesture.isHeavyTouch) || touchStrength >= 0.92;
-        const shift = 1.45 + touchStrength * 2.35;
+        const baseShift = 1.45 + touchStrength * 2.35;
+        const shift = spamPenalty ? baseShift * 0.55 : baseShift;
         this.targetX = clamp(this.x + dir * shift, -8.5, 8.5);
         this.skill = 'CUT';
         this.skillDuration = isHeavy ? 0.38 : 0.24;
@@ -146,19 +186,34 @@ export class AutoRunStriker {
         this.skillDir = dir;
         this.touchStrength = touchStrength;
         this.isHeavyTouch = isHeavy;
-        this.ballExposedTimer = isHeavy ? 0.42 : 0;
+        if (spamPenalty) {
+          this._exposeBall(0.42, 0.75);
+        } else {
+          this.ballExposedTimer = isHeavy ? 0.42 : 0;
+          this.ballExposedDuration = isHeavy ? 0.42 : 0.24;
+        }
         this.lastSkillTime = this.elapsed;
         this.lastSkillType = 'CUT';
-        return {
+        const out = {
           accepted: true,
           skill: 'CUT',
           isHeavyTouch: isHeavy,
           touchStrength,
           stunnedIds: [],
         };
+        if (spamPenalty) out.spamPenalty = true;
+        return out;
       }
       case 'MARSEILLE_TURN': {
+        if (!this.shotLabStationary && this.marseilleCooldown > 0) {
+          this.skill = 'NONE';
+          this.skillTimer = 0;
+          this.skillDuration = 0;
+          this._exposeBall(0.36, 0.65);
+          return { accepted: true, skill: 'MARSEILLE', onCooldown: true, stunnedIds: [] };
+        }
         const spinDir = normalizeDir(gesture.spinDir ?? gesture.direction ?? 1);
+        this.marseilleCooldown = this.shotLabStationary ? 0.5 : 1.35;
         this.skill = 'MARSEILLE';
         this.skillDuration = 0.48;
         this.skillTimer = 0.48;
@@ -169,7 +224,23 @@ export class AutoRunStriker {
         return { accepted: true, skill: 'MARSEILLE', stunnedIds: [] };
       }
       case 'PHANTOM_DRIBBLE': {
+        if (gesture.sloppy) {
+          this.skill = 'NONE';
+          this.skillTimer = 0;
+          this.skillDuration = 0;
+          this._exposeBall(0.45, 0.75);
+          this.phantomCooldown = Math.max(this.phantomCooldown, 1.0);
+          return { accepted: true, skill: 'PHANTOM', sloppy: true, stunnedIds: [] };
+        }
+        if (!this.shotLabStationary && this.phantomCooldown > 0) {
+          this.skill = 'NONE';
+          this.skillTimer = 0;
+          this.skillDuration = 0;
+          this._exposeBall(0.36, 0.65);
+          return { accepted: true, skill: 'PHANTOM', onCooldown: true, stunnedIds: [] };
+        }
         const firstDir = normalizeDir(gesture.firstDir ?? gesture.direction ?? 1);
+        this.phantomCooldown = this.shotLabStationary ? 0.5 : 1.6;
         this.skill = 'PHANTOM';
         this.skillDuration = 0.46;
         this.skillTimer = 0.46;
@@ -289,7 +360,11 @@ export class AutoRunStriker {
     this.ballExposedTimer = Math.max(0, this.ballExposedTimer - dt);
     if (this.ballExposedTimer === 0) {
       this.isHeavyTouch = false;
+      this.ballExposedDuration = 0.24;
     }
+    this.dribbleFatigueTimer = Math.max(0, this.dribbleFatigueTimer - dt);
+    this.phantomCooldown = Math.max(0, this.phantomCooldown - dt);
+    this.marseilleCooldown = Math.max(0, this.marseilleCooldown - dt);
   }
 
   getBallDribbleTarget() {
@@ -303,7 +378,8 @@ export class AutoRunStriker {
       dist = 1.32 + 1.55 * env;
       offsetLat = this.skillDir * 0.85 * env;
     } else if (this.ballExposedTimer > 0) {
-      const env = Math.sin((1 - this.ballExposedTimer / 0.24) * Math.PI);
+      const denom = Math.max(0.24, this.ballExposedDuration || 0.24);
+      const env = Math.sin(clamp(1 - this.ballExposedTimer / denom, 0, 1) * Math.PI);
       dist = 1.32 + 0.85 * env;
       offsetLat = 0;
     } else if (this.skill === 'TAP_TOUCH') {
@@ -355,6 +431,9 @@ export class AutoRunStriker {
       touchStrength: this.touchStrength,
       isHeavyTouch: this.isHeavyTouch,
       ballExposed: this.ballExposedTimer > 0,
+      dribbleFatigued: this.dribbleFatigueTimer > 0,
+      phantomCooldown: this.phantomCooldown,
+      marseilleCooldown: this.marseilleCooldown,
       ballTarget: this.getBallDribbleTarget(),
     };
   }

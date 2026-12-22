@@ -119,6 +119,19 @@ test('single horizontal zigzag stroke classifies as PHANTOM_DRIBBLE', () => {
     type: 'PHANTOM_DRIBBLE',
     firstDir: -1,
   });
+
+  // 4+ alternating legs (frantic horizontal scribble) marks sloppy: true
+  const scribble = [
+    ...makeLine(240, 300, 140, 302, 4),
+    ...makeLine(140, 302, 245, 298, 4).slice(1),
+    ...makeLine(245, 298, 135, 301, 4).slice(1),
+    ...makeLine(135, 301, 250, 299, 4).slice(1),
+  ];
+  assert.deepEqual(classifyStroke(scribble), {
+    type: 'PHANTOM_DRIBBLE',
+    firstDir: -1,
+    sloppy: true,
+  });
 });
 
 test('rapid opposite two-swipe within 300ms classifies as PHANTOM_DRIBBLE', () => {
