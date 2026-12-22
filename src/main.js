@@ -6,6 +6,7 @@ import { PITCH, FIXED_SHOT_SPEED, IMPACT_AIM_SHIFT_RAD, PhysicsWorld } from './p
 import { AutoRunStriker } from './gameplay/AutoRunStriker.js';
 import { DefenderLineAI } from './gameplay/DefenderLineAI.js';
 import { ScoreComboManager, LeaderboardStore } from './gameplay/ScoreComboManager.js';
+import { evaluateShotForm } from './gameplay/ShotCoach.js';
 import { FirstPersonRig } from './models/FirstPersonRig.js';
 import { buildStadium } from './models/PitchBuilder.js';
 import { BallModel } from './models/BallModel.js';
@@ -262,7 +263,10 @@ const ui = {
   btnRestart: document.getElementById('btn-restart'),
   btnHudHome: document.getElementById('btn-hud-home'),
   shotLabTop: document.getElementById('shot-lab-top'),
+  shotLabTeleRow: document.querySelector('#shot-lab-top .shot-lab-tele-row'),
   shotLabTelemetry: document.getElementById('shot-lab-telemetry'),
+  btnLabOptions: document.getElementById('btn-lab-options'),
+  btnLabFkGuide: document.getElementById('btn-lab-fk-guide'),
   btnLabMute: document.getElementById('btn-lab-mute'),
   btnLabPhysics: document.getElementById('btn-lab-physics'),
   btnShotLabHome: document.getElementById('btn-shot-lab-home'),
@@ -295,6 +299,21 @@ const ui = {
   calloutLayer: document.getElementById('callout-layer'),
   impactCard: document.getElementById('impact-card'),
   impactGrade: document.getElementById('impact-grade'),
+  impactCoachTag: document.getElementById('impact-coach-tag'),
+  impactCoachBody: document.getElementById('impact-coach-body'),
+  coachTip: document.getElementById('coach-tip'),
+  coachBars: {
+    contact: document.getElementById('coach-bar-contact'),
+    swing: document.getElementById('coach-bar-swing'),
+    follow: document.getElementById('coach-bar-follow'),
+    timing: document.getElementById('coach-bar-timing'),
+  },
+  coachVals: {
+    contact: document.getElementById('coach-val-contact'),
+    swing: document.getElementById('coach-val-swing'),
+    follow: document.getElementById('coach-val-follow'),
+    timing: document.getElementById('coach-val-timing'),
+  },
   impactCanvas: document.getElementById('impact-analyzer-canvas'),
   impSpd: document.getElementById('imp-spd'),
   impSpin: document.getElementById('imp-spin'),
@@ -366,6 +385,8 @@ let recordToastTimer = 0;
 let toastTimer = 0;
 let goalLineRushTimer = 0;
 let labOpen = false;
+let shotLabMenuOpen = false;
+let lastCoachShotRes = null;
 let titleBoardOpen = false;
 let titleGuideOpen = false;
 let prevHearts = 3;
@@ -733,11 +754,55 @@ function markFkTutorialSeen() {
   }
 }
 
+function updateShotLabSummary(extra = '') {
+  if (!ui.shotLabTelemetry) return;
+  const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
+  if (extra) {
+    ui.shotLabTelemetry.textContent = extra;
+    return;
+  }
+  const posLabel = labConfig.x < 0 ? '좌' : labConfig.x > 0 ? '우' : '중';
+  const defMap = {
+    SWAY: '이동',
+    STATIC: '고정',
+    GK_RUSH: '각좁히기',
+    FREE_KICK: '⚽프리킥',
+    NONE: '없음',
+  };
+  const defLabel = defMap[labConfig.defenderMode] || '이동';
+  const vecLabel = ui.toggleVectors?.checked ? ' · 화살표' : '';
+  ui.shotLabTelemetry.textContent = `${meta.shortLabel} · ${posLabel} · ${labConfig.distance}m · ${defLabel}${vecLabel}`;
+}
+
+function setShotLabMenuOpen(open) {
+  shotLabMenuOpen = Boolean(open);
+  if (ui.shotLabPanel) {
+    ui.shotLabPanel.classList.toggle('hidden', !shotLabMenuOpen);
+  }
+  if (ui.shotLabTeleRow) {
+    ui.shotLabTeleRow.classList.toggle('hidden', shotLabMenuOpen);
+  }
+  if (ui.btnLabOptions) {
+    ui.btnLabOptions.textContent = shotLabMenuOpen ? '옵션 ▴' : '옵션 ▾';
+    ui.btnLabOptions.setAttribute('aria-expanded', shotLabMenuOpen ? 'true' : 'false');
+    ui.btnLabOptions.classList.toggle('is-open', shotLabMenuOpen);
+  }
+  if (shotLabMenuOpen) {
+    hideImpactCard();
+  } else if (appMode === 'SHOT_LAB') {
+    updateShotLabSummary();
+  }
+}
+
 function syncFkGuideButton() {
-  if (!ui.btnFkGuide) return;
   const visible = isFkActive() && phase !== 'TITLE' && phase !== 'GAME_OVER';
-  ui.btnFkGuide.classList.toggle('hidden', !visible);
-  ui.btnFkGuide.classList.toggle('shot-lab-pos', appMode === 'SHOT_LAB');
+  if (ui.btnFkGuide) {
+    ui.btnFkGuide.classList.toggle('hidden', !visible || appMode === 'SHOT_LAB');
+    ui.btnFkGuide.classList.remove('shot-lab-pos');
+  }
+  if (ui.btnLabFkGuide) {
+    ui.btnLabFkGuide.classList.toggle('hidden', !visible || appMode !== 'SHOT_LAB');
+  }
 }
 
 function openFkTutorial() {
@@ -874,8 +939,15 @@ function hideResolutionCard() {
 
 function hideImpactCard() {
   impactCardTimer = 0;
+  lastCoachShotRes = null;
   if (ui.impactCard) {
     ui.impactCard.classList.add('hidden');
+  }
+  if (ui.impactCoachTag) {
+    ui.impactCoachTag.classList.add('hidden');
+  }
+  if (ui.impactCoachBody) {
+    ui.impactCoachBody.classList.add('hidden');
   }
   if (ui.calloutLayer) {
     ui.calloutLayer.classList.remove('has-impact');
@@ -1120,10 +1192,48 @@ function drawFkTutorialCanvas(timeSec = 0) {
   ctx.restore();
 }
 
+function applyShotCoachEval(res, outcome = null) {
+  if (!res || !ui.impactCard || !ui.impactGrade) return null;
+  const ev = evaluateShotForm(res, outcome);
+  const useCoach = appMode === 'SHOT_LAB' || appMode === 'FREE_KICK' || isFreeKickRound;
+  if (!useCoach) {
+    if (ui.impactCoachTag) ui.impactCoachTag.classList.add('hidden');
+    if (ui.impactCoachBody) ui.impactCoachBody.classList.add('hidden');
+    return ev;
+  }
+
+  ui.impactGrade.className = `impact-grade tier-${ev.tier}`;
+  ui.impactGrade.textContent = `${ev.letter} ${ev.score}`;
+  if (ui.impactCoachTag) {
+    ui.impactCoachTag.textContent = ev.outcomeTag;
+    ui.impactCoachTag.classList.remove('hidden');
+  }
+  if (ui.impactCoachBody) {
+    ui.impactCoachBody.classList.remove('hidden');
+  }
+  for (const axis of ev.axes) {
+    const bar = ui.coachBars[axis.key];
+    const val = ui.coachVals[axis.key];
+    if (bar) {
+      bar.style.width = `${axis.value}%`;
+      bar.style.background = axis.color;
+    }
+    if (val) {
+      val.textContent = String(axis.value);
+    }
+  }
+  if (ui.coachTip) {
+    ui.coachTip.textContent = ev.tip;
+  }
+  ui.impactCard.className = `impact-card grade-${ev.tier}${appMode === 'SHOT_LAB' ? ' shot-lab-pos' : ''}`;
+  return ev;
+}
+
 function renderImpactAnalyzer(res) {
   const imp = res?.impact;
   if (!imp || !ui.impactCard || !ui.impactCanvas) return;
 
+  lastCoachShotRes = res;
   const grade = (res.contactGrade || 'CLEAN').toUpperCase();
   const gradeLower = grade.toLowerCase();
   const gradeColor = IMPACT_GRADE_COLORS[grade] || '#22d3ee';
@@ -1137,6 +1247,7 @@ function renderImpactAnalyzer(res) {
   ui.impTiming.textContent = `${((imp.holdMs ?? 0) / 1000).toFixed(1)}s/${imp.midDwellMs ?? 0}ms`;
 
   ui.impactCard.className = `impact-card grade-${gradeLower}${appMode === 'SHOT_LAB' ? ' shot-lab-pos' : ''}`;
+  applyShotCoachEval(res, null);
   triggerAnimationRestart(ui.impactCard, 'impact-pop');
   if (ui.calloutLayer) {
     ui.calloutLayer.classList.add('has-impact');
@@ -1589,7 +1700,7 @@ function startWave(waveNum) {
   gesture.setEnabled(false);
 
   ui.hudTop.classList.remove('hidden');
-  ui.gestureStrip.classList.remove('hidden');
+  ui.gestureStrip.classList.add('hidden');
   syncFkGuideButton();
   showWaveBanner(waveNum, currentSpecialWave, spawned.defenders.length);
   sound.playWhistle('kickoff');
@@ -1655,7 +1766,7 @@ function setupFreeKickScene({
   gesture.setEnabled(false);
 
   ui.hudTop.classList.remove('hidden');
-  ui.gestureStrip.classList.remove('hidden');
+  ui.gestureStrip.classList.add('hidden');
   ui.waveBanner.className = 'wave-banner freekick';
   ui.waveBannerKicker.textContent = bannerKicker;
   ui.waveBannerTitle.textContent = bannerTitle;
@@ -1709,7 +1820,7 @@ function startFreeKickMode() {
   ui.recordToast.classList.add('hidden');
 
   ui.hudTop.classList.remove('hidden');
-  ui.gestureStrip.classList.remove('hidden');
+  ui.gestureStrip.classList.add('hidden');
   ui.btnHudHome.classList.remove('hidden');
   ui.btnWavePrev.classList.add('hidden');
   ui.btnWaveNext.classList.add('hidden');
@@ -1736,8 +1847,8 @@ function applyShotStyle(style, { announce = false } = {}) {
   if (ui.gestureStrip) {
     ui.gestureStrip.textContent = meta.strip;
   }
-  if (appMode === 'SHOT_LAB' && phase === 'DRIBBLE' && ui.shotLabTelemetry) {
-    ui.shotLabTelemetry.textContent = `${meta.shortLabel} · SWIPE TO SHOOT`;
+  if (appMode === 'SHOT_LAB' && phase === 'DRIBBLE') {
+    updateShotLabSummary();
   }
   if (announce) {
     showSkillToast(meta.shortLabel, 'cyan', 0.65);
@@ -1823,10 +1934,7 @@ function resetShotLabSpot() {
   gesture.setAllowTap(!isLabFk);
   gesture.setEnabled(!labOpen && !fkTutorialOpen);
   syncFkGuideButton();
-  const meta = SHOT_STYLE_META[shotStyle] || SHOT_STYLE_META.IMPACT_STRIKE;
-  ui.shotLabTelemetry.textContent = isLabFk
-    ? `${meta.shortLabel} · ⚽ FREE KICK · SWIPE TO SHOOT`
-    : `${meta.shortLabel} · SWIPE TO SHOOT`;
+  updateShotLabSummary();
 }
 
 function startShotLab() {
@@ -1846,7 +1954,7 @@ function startShotLab() {
   ui.zoneVignette.classList.remove('active');
 
   ui.shotLabTop.classList.remove('hidden');
-  ui.shotLabPanel.classList.remove('hidden');
+  setShotLabMenuOpen(false);
 
   applyShotStyle(shotStyle);
   syncShotLabChips();
@@ -1861,6 +1969,7 @@ function startPracticeMode(startWaveNum = 1) {
   appMode = 'PRACTICE';
   isFreeKickRound = false;
   setLabOpen(false);
+  setShotLabMenuOpen(false);
   setTitleBoardOpen(false);
   setTitleGuideOpen(false);
   hideImpactCard();
@@ -1872,7 +1981,7 @@ function startPracticeMode(startWaveNum = 1) {
   ui.recordToast.classList.add('hidden');
 
   ui.hudTop.classList.remove('hidden');
-  ui.gestureStrip.classList.remove('hidden');
+  ui.gestureStrip.classList.add('hidden');
   ui.btnHudHome.classList.remove('hidden');
   ui.btnWavePrev.classList.remove('hidden');
   ui.btnWaveNext.classList.remove('hidden');
@@ -1891,6 +2000,7 @@ function startNewRun() {
   appMode = 'MATCH';
   isFreeKickRound = false;
   setLabOpen(false);
+  setShotLabMenuOpen(false);
   setTitleBoardOpen(false);
   setTitleGuideOpen(false);
   hideImpactCard();
@@ -1923,6 +2033,7 @@ function returnToTitle() {
   isFreeKickRound = false;
   phase = 'TITLE';
   setLabOpen(false);
+  setShotLabMenuOpen(false);
   setTitleBoardOpen(false);
   setTitleGuideOpen(false);
   fkTutorialOpen = false;
@@ -2076,6 +2187,9 @@ function handleGesture(g) {
       }
     }
   } else if (g.type === 'SHOOT') {
+    if (appMode === 'SHOT_LAB' && shotLabMenuOpen) {
+      setShotLabMenuOpen(false);
+    }
     const tel = defenderLineAI.getLaneTelemetry(res.originPos.x, res.originPos.z);
     defendersAheadAtShot = tel.defendersAhead;
     shotCurve = Math.max(-1.25, Math.min(1.25, res.curve ?? 0));
@@ -2342,7 +2456,16 @@ function handleMiss(reason, detail = {}) {
 
   if (appMode === 'SHOT_LAB') {
     const tel = getShotTelemetryFallback();
-    ui.shotLabTelemetry.textContent = `${tel.styleShort} · ${tel.curveText} · ${tel.aimStr} · ${tel.curveStr} · ${resultTag}`;
+    const coachEval = lastCoachShotRes
+      ? applyShotCoachEval(lastCoachShotRes, { type: reason, ...detail })
+      : null;
+    if (coachEval && lastCoachShotRes?.impact) {
+      const imp = lastCoachShotRes.impact;
+      const spinStr = `${(imp.spinRpm ?? 0) > 0 ? '+' : ''}${imp.spinRpm ?? 0}rpm`;
+      ui.shotLabTelemetry.textContent = `${coachEval.letter} ${coachEval.score} · ${imp.speedKmh ?? 0}km/h · ${spinStr} · ${resultTag}`;
+    } else {
+      ui.shotLabTelemetry.textContent = `${tel.styleShort} · ${tel.curveText} · ${resultTag}`;
+    }
     showResolutionCard({
       variant,
       kicker: `SHOT LAB · ${resultTag}`,
@@ -2362,6 +2485,9 @@ function handleMiss(reason, detail = {}) {
   }
 
   if (appMode === 'FREE_KICK') {
+    if (lastCoachShotRes) {
+      applyShotCoachEval(lastCoachShotRes, { type: reason, ...detail });
+    }
     showResolutionCard({
       variant,
       kicker: `FREE KICK · ${resultTag}`,
@@ -2376,6 +2502,9 @@ function handleMiss(reason, detail = {}) {
   }
 
   if (isFreeKickRound) {
+    if (lastCoachShotRes) {
+      applyShotCoachEval(lastCoachShotRes, { type: reason, ...detail });
+    }
     showResolutionCard({
       variant,
       kicker: `FREE KICK BONUS · ${resultTag}`,
@@ -2442,7 +2571,16 @@ function handleGoalEvent(meta) {
 
     const tel = getShotTelemetryFallback(meta);
     const distRounded = Math.round(meta.distance ?? tel.distM);
-    ui.shotLabTelemetry.textContent = `${tel.styleShort} · ${tel.curveText} · ${tel.aimStr} · ${tel.curveStr} · GOAL!`;
+    const coachEval = lastCoachShotRes
+      ? applyShotCoachEval(lastCoachShotRes, { type: 'goal', ...meta })
+      : null;
+    if (coachEval && lastCoachShotRes?.impact) {
+      const imp = lastCoachShotRes.impact;
+      const spinStr = `${(imp.spinRpm ?? 0) > 0 ? '+' : ''}${imp.spinRpm ?? 0}rpm`;
+      ui.shotLabTelemetry.textContent = `${coachEval.letter} ${coachEval.score} · ${imp.speedKmh ?? 0}km/h · ${spinStr} · GOAL!`;
+    } else {
+      ui.shotLabTelemetry.textContent = `${tel.styleShort} · ${tel.curveText} · GOAL!`;
+    }
 
     const headline = meta.postAndIn
       ? 'POST & IN!'
@@ -2473,6 +2611,9 @@ function handleGoalEvent(meta) {
   }
 
   if (appMode === 'FREE_KICK') {
+    if (lastCoachShotRes) {
+      applyShotCoachEval(lastCoachShotRes, { type: 'goal', ...meta });
+    }
     const fkRes = score.recordFreeKickGoal({
       distance: meta.distance,
       curve: meta.curve,
@@ -2520,6 +2661,9 @@ function handleGoalEvent(meta) {
   }
 
   if (isFreeKickRound) {
+    if (lastCoachShotRes) {
+      applyShotCoachEval(lastCoachShotRes, { type: 'goal', ...meta });
+    }
     const isPractice = appMode === 'PRACTICE';
     const fkRes = isPractice
       ? null
@@ -2976,6 +3120,15 @@ const preventTouchScroll = (e) => {
 };
 gestureCanvas.addEventListener('touchstart', preventTouchScroll, { passive: false });
 gestureCanvas.addEventListener('touchmove', preventTouchScroll, { passive: false });
+gestureCanvas.addEventListener('pointerdown', () => {
+  if (phase === 'TITLE' || phase === 'GAME_OVER' || labOpen || fkTutorialOpen) return;
+  if (appMode === 'SHOT_LAB' && shotLabMenuOpen) {
+    setShotLabMenuOpen(false);
+  }
+  if (ui.impactCard && !ui.impactCard.classList.contains('hidden')) {
+    hideImpactCard();
+  }
+});
 
 // ---------------------------------------------------------------------------
 // 8. UI Events (Profile Chips, Lab Drawer, Share, Restart, Keyboard)
@@ -2993,6 +3146,21 @@ if (ui.btnPractice) {
   ui.btnPractice.addEventListener('click', () => startPracticeMode(1));
 }
 ui.btnShotLab.addEventListener('click', startShotLab);
+if (ui.btnLabOptions) {
+  ui.btnLabOptions.addEventListener('click', () => {
+    sound.unlock();
+    sound.haptic(10);
+    setShotLabMenuOpen(!shotLabMenuOpen);
+  });
+}
+if (ui.btnLabFkGuide) {
+  ui.btnLabFkGuide.addEventListener('click', () => {
+    sound.unlock();
+    sound.haptic(12);
+    setShotLabMenuOpen(false);
+    openFkTutorial();
+  });
+}
 if (ui.btnFreeKick) {
   ui.btnFreeKick.addEventListener('click', startFreeKickMode);
 }
